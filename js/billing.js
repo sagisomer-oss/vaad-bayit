@@ -20,6 +20,26 @@ function rateFor(aptId, k) {
   return best ? Number(best.amount) : 0;
 }
 const hasRate = aptId => state.dues.some(r => r.apartment_id === aptId);
+const reportsOf = aptId => (state.reports || []).filter(r => r.apartment_id === aptId && r.status === 'pending');
+const reportsInBuilding = bid => { const ids = new Set(aptsOf(bid).map(a => a.id)); return (state.reports || []).filter(r => r.status === 'pending' && ids.has(r.apartment_id)); };
+const payUrl = (a, amt) => location.origin + location.pathname + '?pay=' + encodeURIComponent(a.invite_token) + (amt > 0 ? '&amt=' + amt : '');
+function bankLines(b) {
+  const L = [];
+  if (b.bank_account) L.push(`🏦 ${b.bank_name || 'בנק'}${b.bank_branch ? ', סניף ' + b.bank_branch : ''}, חשבון ${b.bank_account}${b.bank_holder ? '\nע״ש ' + b.bank_holder : ''}`);
+  if (b.bit_phone) L.push(`📱 ביט / פייבוקס: ${b.bit_phone}`);
+  if (b.payment_info) L.push(b.payment_info);
+  return L.join('\n');
+}
+// סכום שנדרש כדי לכסות עוד N חודשים מעבר למה שכבר שולם
+function amountForMonths(apt, b, n) {
+  const l = ledger(apt, b);
+  const first = l.months.findIndex(m => m.amt > 0 && m.st !== 'paid');
+  if (first < 0) return { amount: 0, until: null };
+  let target = first, cnt = 0;
+  for (let i = first; i < l.months.length && cnt < n; i++) { if (l.months[i].amt > 0) { cnt++; target = i; } }
+  const need = l.months.slice(0, target + 1).reduce((s, m) => s + m.amt, 0) - l.paid;
+  return { amount: Math.max(0, Math.round(need * 100) / 100), until: l.months[target].k };
+}
 const paymentsOf = aptId => state.payments.filter(p => p.apartment_id === aptId).sort((x, y) => (y.received_at + y.created_at).localeCompare(x.received_at + x.created_at));
 
 function ledger(apt, b, extra = 0) {
@@ -47,7 +67,7 @@ function ledger(apt, b, extra = 0) {
   const balance = Math.round((paid - dueNow) * 100) / 100;
   let status = 'ok';
   if (!hasRate(apt.id)) status = 'norate';
-  else if (b.billing_frequency === 'flexible') status = balance < 0 ? 'flex' : 'ok';
+  else if (b.billing_frequency === 'flexible') status = paidThrough && paidThrough >= cur ? 'ok' : 'flex';
   else if (balance < 0) status = -balance < periodAmount ? 'partial' : 'late';
   return { start, cur, months, dueNow, paid, balance, paidThrough, status, periodAmount, monthly: rateFor(apt.id, cur) || rateFor(apt.id, start) };
 }
@@ -56,7 +76,7 @@ const STATUS = {
   ok: { c: 'ok', l: l => l.paidThrough ? '✓ שולם עד ' + monthShort(l.paidThrough) + (l.paidThrough.slice(2, 4) !== l.cur.slice(2, 4) ? ' ' + l.paidThrough.slice(2, 4) : '') : '✓ מעודכן' },
   partial: { c: 'partial', l: l => 'חסר ' + nis(-l.balance) },
   late: { c: 'late', l: l => 'חוב ' + nis(-l.balance) },
-  flex: { c: 'flex', l: l => 'יתרה ' + nis(l.balance) },
+  flex: { c: 'flex', l: l => l.paidThrough ? 'שולם עד ' + monthShort(l.paidThrough) : 'טרם שולם' },
   norate: { c: 'none', l: () => 'לא הוגדר תעריף' }
 };
 
@@ -82,14 +102,16 @@ function collectionView(b) {
       <button class="btn2 block" onclick="openBillingSettings()">⚙️ הגדרות גבייה</button>` : '<p class="muted">רק הגזבר יכול להגדיר תעריפים.</p>'}
     </div>`;
   }
+  const reps = reportsInBuilding(b.id).length;
   return `
+  ${reps ? `<button class="pending-banner" onclick="openReports()">💸 ${reps === 1 ? 'דייר אחד דיווח' : reps + ' דיירים דיווחו'} "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
   <div class="card pay-sum">
     <div class="head-row"><h2>${monthLong(cm)}</h2>${canPay() ? '<button class="btn2" onclick="openBillingSettings()">⚙️</button>' : ''}</div>
     <div class="ring-row">
       <div class="ring" style="--p:${pct}"><b>${ok}/${configured.length}</b><small>מעודכנים</small></div>
       <div class="sum-list">
         <div><span>נגבה החודש</span><b>${nis(collected)}</b></div>
-        <div><span>סה״כ חובות</span><b class="${debt ? 'red' : ''}">${nis(debt)}</b></div>
+        <div><span>${b.billing_frequency === 'flexible' ? 'טרם שולם' : 'סה״כ חובות'}</span><b class="${debt && b.billing_frequency !== 'flexible' ? 'red' : ''}">${nis(debt)}</b></div>
         <div><span>תדירות</span><b>${f.l}</b></div>
       </div>
     </div>
@@ -118,12 +140,14 @@ function duesCard(a, b) {
   const from = l.months.findIndex(m => m.k === addMonths(l.cur, -5));
   const strip = l.months.slice(Math.max(0, from), Math.max(0, from) + 12).filter(m => m.k >= l.start);
   const pays = paymentsOf(a.id);
-  const big = l.balance < 0 ? `<div class="bal st-${STATUS[l.status].c}"><small>${l.status === 'flex' ? 'יתרה' : 'לתשלום'}</small><b>${nis(-l.balance)}</b></div>`
+  const big = l.balance < 0 ? `<div class="bal st-${STATUS[l.status].c}"><small>${l.status === 'flex' ? 'טרם שולם' : 'לתשלום'}</small><b>${nis(-l.balance)}</b></div>`
     : `<div class="bal st-ok"><small>${l.balance > 0 ? 'שולם מראש' : 'מעודכן'}</small><b>${l.balance > 0 ? nis(l.balance) : '✓'}</b></div>`;
-  return `<div class="card">
+  const reps = reportsOf(a.id).length;
+  return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
+  <div class="card">
     <div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">${nis(l.monthly)} לחודש ✏️</button>` : `<span class="muted">${nis(l.monthly)} לחודש</span>`}</div>
     <div class="bal-row">${big}
-      <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
+      <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b>${a.preferred_method ? `<span class="pm">${METHODS[a.preferred_method] || ''}</span>` : ''}</div></div>
     <div class="mstrip">${strip.map(m => `<div class="mcell m-${m.st} ${m.k === l.cur ? 'now' : ''}"><span>${monthShort(m.k)}</span></div>`).join('')}</div>
     <div class="res-actions">
       ${canPay() ? `<button class="btn" onclick="openPayment('${esc(a.id)}')">+ רשום תשלום</button>` : ''}
@@ -144,24 +168,28 @@ function payRow(p) {
 }
 
 // ---------- רישום תשלום ----------
-function openPayment(aptId) {
+let payCtx = null;
+function openPayment(aptId, prefill) {
   const b = current();
   const apts = aptsOf(b.id).filter(a => hasRate(a.id)).sort((x, y) => parseFloat(x.number) - parseFloat(y.number));
   if (!apts.length) return toast('קודם צריך להגדיר תעריפים');
   const a = apts.find(x => x.id === aptId) || apts[0];
+  payCtx = Object.assign({ reportId: null }, prefill || {});
   const methods = (b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank']);
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
-    <h2>💰 רישום תשלום</h2>
+    <h2>💰 ${payCtx.reportId ? 'אישור תשלום שדווח' : 'רישום תשלום'}</h2>
     <label>דירה</label>
-    <select id="p_apt" onchange="payDefaults()">${apts.map(x => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>דירה ${esc(x.number)}${x.family_name ? ' · ' + esc(x.family_name) : ''}</option>`).join('')}</select>
+    <select id="p_apt" onchange="payDefaults(true)" ${payCtx.reportId ? 'disabled' : ''}>${apts.map(x => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>דירה ${esc(x.number)}${x.family_name ? ' · ' + esc(x.family_name) : ''}</option>`).join('')}</select>
+    <label>כמה חודשים התשלום מכסה?</label>
+    <div class="chips" id="p_months">${[1, 2, 3, 6, 12].map(n => `<button class="mchip" data-n="${n}" onclick="payMonths(${n})">${n === 1 ? 'חודש' : n === 12 ? 'שנה' : n + ' חודשים'}</button>`).join('')}</div>
     <div class="row">
-      <div><label>סכום (₪)</label><input id="p_amount" type="number" inputmode="decimal" min="0" step="0.01" oninput="payPreview()"></div>
-      <div><label>תאריך קבלת הכסף</label><input id="p_date" type="date" value="${today()}" max="${today()}"></div>
+      <div><label>סכום (₪)</label><input id="p_amount" type="number" inputmode="decimal" min="0" step="0.01" oninput="markMonths(0);payPreview()"></div>
+      <div><label>תאריך קבלת הכסף</label><input id="p_date" type="date" max="${today()}"></div>
     </div>
     <label>אמצעי תשלום</label>
-    <div class="seg wrap" id="p_method" data-v="${methods[0]}">${methods.map((m, i) => `<button class="${i === 0 ? 'on' : ''}" onclick="pickRole(this,'${m}')">${METHODS[m] || m}</button>`).join('')}</div>
+    <div class="seg wrap" id="p_method">${methods.map(m => `<button data-k="${m}" onclick="pickRole(this,'${m}')">${METHODS[m] || m}</button>`).join('')}</div>
     <label>אסמכתא (לא חובה)</label><input id="p_ref" placeholder="מספר העברה / צ׳ק" autocomplete="off">
     <label>הערה (לא חובה)</label><input id="p_notes" autocomplete="off">
     <div class="pay-preview" id="p_preview"></div>
@@ -170,20 +198,35 @@ function openPayment(aptId) {
       <button class="btn2" onclick="closeModal()">ביטול</button>
     </div>
   </div></div>`;
-  payDefaults();
+  payDefaults(false);
 }
-function payDefaults() {
-  const a = state.apartments.find(x => x.id === $('p_apt').value);
-  const l = ledger(a, current());
-  $('p_amount').value = l.balance < 0 ? -l.balance : (l.periodAmount || l.monthly || '');
-  payPreview();
+function payApt() { return state.apartments.find(x => x.id === $('p_apt').value); }
+function payDefaults(changedApt) {
+  const a = payApt(), b = current();
+  const methods = [...document.querySelectorAll('#p_method button')].map(x => x.dataset.k);
+  const m = payCtx.method && methods.includes(payCtx.method) ? payCtx.method : (a.preferred_method && methods.includes(a.preferred_method) ? a.preferred_method : methods[0]);
+  const btn = document.querySelector(`#p_method button[data-k="${m}"]`); pickRole(btn, m);
+  $('p_date').value = (!changedApt && payCtx.date) || today();
+  $('p_ref').value = (!changedApt && payCtx.reference) || '';
+  $('p_notes').value = (!changedApt && payCtx.note) || '';
+  if (!changedApt && payCtx.amount) { $('p_amount').value = payCtx.amount; markMonths(0); payPreview(); return; }
+  const l = ledger(a, b);
+  const f = FREQ[b.billing_frequency] || FREQ.monthly;
+  if (l.balance < 0 && b.billing_frequency !== 'flexible') { $('p_amount').value = -l.balance; markMonths(0); payPreview(); }
+  else payMonths(b.billing_frequency === 'flexible' ? 1 : f.n);
+}
+function markMonths(n) { document.querySelectorAll('#p_months .mchip').forEach(x => x.classList.toggle('on', Number(x.dataset.n) === n)); }
+function payMonths(n) {
+  const r = amountForMonths(payApt(), current(), n);
+  $('p_amount').value = r.amount || '';
+  markMonths(n); payPreview();
 }
 function payPreview() {
-  const a = state.apartments.find(x => x.id === $('p_apt').value);
+  const a = payApt();
   const amt = Number($('p_amount').value) || 0;
   const before = ledger(a, current());
   const after = ledger(a, current(), amt);
-  let txt = `לפני: ${before.balance < 0 ? 'חוב ' + nis(-before.balance) : 'מעודכן'}`;
+  let txt = `עכשיו: ${before.paidThrough ? 'שולם עד ' + monthLong(before.paidThrough) : 'לא שולם'}`;
   if (amt > 0) txt += ` ← אחרי: ${after.paidThrough ? 'שולם עד ' + monthLong(after.paidThrough) : 'עדיין לא מכסה חודש מלא'}`;
   $('p_preview').textContent = txt;
 }
@@ -196,9 +239,46 @@ function savePayment() {
   if (!p.received_at) return toast('נא לבחור תאריך קבלה');
   if (p.received_at > today()) return toast('תאריך הקבלה לא יכול להיות בעתיד');
   $('p_save').disabled = true;
-  api('addPayment', p).then(d => { state = d; closeModal(); render(); toast('התשלום נרשם ✓'); })
+  const rid = payCtx.reportId;
+  api('addPayment', p)
+    .then(d => rid ? api('resolveReport', rid, 'approved', d.newId) : d)
+    .then(d => { state = d; closeModal(); render(); toast(rid ? 'הדיווח אושר והתשלום נרשם ✓' : 'התשלום נרשם ✓'); })
     .catch(e => { $('p_save').disabled = false; fail(e); });
 }
+
+// ---------- דיווחי "שילמתי" ----------
+function openReports(aptId) {
+  const list = (aptId ? reportsOf(aptId) : reportsInBuilding(currentId)).map(r => ({ r, a: state.apartments.find(x => x.id === r.apartment_id) }));
+  if (!list.length) { closeModal(); return toast('אין דיווחים ממתינים'); }
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>💸 דיווחי "שילמתי" (${list.length})</h2>
+    <p class="muted">בדוק בבנק שהכסף נכנס. באישור תזין את תאריך הקבלה והאסמכתא, והתשלום יירשם.</p>
+    ${list.map(({ r, a }) => `<div class="sub">
+      <div class="sub-head"><span class="sub-num">${esc(a.number)}</span><div><b>${r.amount ? nis(r.amount) : 'סכום לא צוין'}</b>
+        <small>${a.family_name ? esc(a.family_name) + ' · ' : ''}${r.paid_on ? 'שולם ב-' + fmtDate(r.paid_on) : ''}${r.method ? ' · ' + (METHODS[r.method] || esc(r.method)) : ''}</small></div></div>
+      ${r.reference ? `<div class="sub-fill">אסמכתא: ${esc(r.reference)}</div>` : ''}
+      ${r.note ? `<div class="sub-fill">📝 ${esc(r.note)}</div>` : ''}
+      <small class="muted">דווח ${fmtDate(r.created_at)}</small>
+      ${canPay() ? `<div class="actions">
+        <button class="btn" onclick="approveReport('${esc(r.id)}')">✓ אישור ורישום</button>
+        <button class="btn-danger" onclick="rejectReport('${esc(r.id)}','${aptId ? esc(aptId) : ''}')">דחייה</button></div>` : ''}
+    </div>`).join('')}
+  </div></div>`;
+}
+function approveReport(id) {
+  const r = state.reports.find(x => x.id === id);
+  openPayment(r.apartment_id, { reportId: id, amount: r.amount, date: r.paid_on && r.paid_on <= today() ? r.paid_on : today(), method: r.method, reference: r.reference, note: r.note ? 'מהדייר: ' + r.note : '' });
+}
+function rejectReport(id, aptId) {
+  if (!confirm('לדחות את הדיווח? לא יירשם תשלום.')) return;
+  api('resolveReport', id, 'rejected').then(d => {
+    state = d; render(); toast('הדיווח נדחה');
+    if ((aptId ? reportsOf(aptId) : reportsInBuilding(currentId)).length) openReports(aptId || null); else closeModal();
+  }).catch(fail);
+}
+
 function openVoid(id) {
   const p = state.payments.find(x => x.id === id);
   const reason = prompt(`לבטל את התשלום של ${nis(p.amount)} מ-${fmtDate(p.received_at)}?\nהתשלום יישאר בהיסטוריה כמבוטל.\nסיבת הביטול:`);
@@ -206,28 +286,38 @@ function openVoid(id) {
   api('voidPayment', id, reason.trim()).then(d => { state = d; render(); toast('התשלום בוטל'); }).catch(fail);
 }
 
-// ---------- תעריף לדירה ----------
+// ---------- הגדרות תשלום לדירה ----------
 function openSetRate(aptId) {
   const a = state.apartments.find(x => x.id === aptId);
   const b = current();
   const from = hasRate(aptId) ? curMonth() : b.billing_start.slice(0, 7);
+  const cur = rateFor(aptId, curMonth()) || rateFor(aptId, b.billing_start.slice(0, 7));
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
-    <h2>תעריף לדירה ${esc(a.number)}</h2>
+    <h2>הגדרות תשלום · דירה ${esc(a.number)}</h2>
     <div class="row">
-      <div><label>סכום חודשי (₪)</label><input id="r_amount" type="number" inputmode="decimal" min="0" step="0.01" value="${rateFor(aptId, curMonth()) || ''}"></div>
+      <div><label>סכום חודשי (₪)</label><input id="r_amount" type="number" inputmode="decimal" min="0" step="0.01" value="${cur || ''}" data-orig="${cur || ''}"></div>
       <div><label>החל מחודש</label><input id="r_from" type="month" value="${from}"></div>
     </div>
     <p class="muted">שינוי תעריף חל מהחודש שבחרת והלאה. חודשים קודמים נשארים בתעריף הקודם.</p>
+    <label>איך הדירה משלמת בדרך כלל?</label>
+    <select id="r_method"><option value="">לא ידוע</option>${Object.keys(METHODS).map(k => `<option value="${k}" ${a.preferred_method === k ? 'selected' : ''}>${METHODS[k]}</option>`).join('')}</select>
+    <p class="muted">ייבחר אוטומטית ברישום תשלום לדירה הזו.</p>
     <div class="actions"><button class="btn" onclick="saveRate('${esc(aptId)}')">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveRate(aptId) {
-  const amount = Number($('r_amount').value), from = $('r_from').value;
-  if (!($('r_amount').value !== '' && amount >= 0)) return toast('נא להזין סכום');
+  const el = $('r_amount'), amount = Number(el.value), from = $('r_from').value, method = $('r_method').value;
+  if (el.value === '' || !(amount >= 0)) return toast('נא להזין סכום');
   if (!from) return toast('נא לבחור חודש');
-  api('setDues', [{ apartment_id: aptId, amount, effective_from: from + '-01' }]).then(d => { state = d; closeModal(); render(); toast('התעריף נשמר ✓'); }).catch(fail);
+  const a = state.apartments.find(x => x.id === aptId);
+  const rateChanged = el.value !== el.dataset.orig || !hasRate(aptId);
+  const steps = [];
+  let chain = Promise.resolve(state);
+  if (rateChanged) chain = chain.then(() => api('setDues', [{ apartment_id: aptId, amount, effective_from: from + '-01' }]));
+  if (method !== (a.preferred_method || '')) chain = chain.then(() => api('saveApartment', Object.assign({}, a, { preferred_method: method })));
+  chain.then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
 }
 
 // ---------- תבנית תעריפים ----------
@@ -286,15 +376,28 @@ function openBillingSettings() {
     </div>
     <label>אמצעי תשלום מקובלים</label>
     <div class="chips" id="g_methods">${Object.keys(METHODS).map(k => `<button class="mchip ${sel.has(k) ? 'on' : ''}" data-k="${k}" onclick="this.classList.toggle('on')">${METHODS[k]}</button>`).join('')}</div>
-    <label>פרטי תשלום להודעות תזכורת (לא חובה)</label>
-    <textarea id="g_info" placeholder="למשל: בנק הפועלים, סניף 123, חשבון 456789, ע״ש ועד הבית">${esc(b.payment_info || '')}</textarea>
+    <p class="sec">🏦 חשבון הבנק של הבניין</p>
+    <div class="row">
+      <div><label>בנק</label><input id="g_bank" value="${esc(b.bank_name)}" placeholder="למשל: הפועלים"></div>
+      <div><label>סניף</label><input id="g_branch" value="${esc(b.bank_branch)}" inputmode="numeric"></div>
+    </div>
+    <div class="row">
+      <div><label>מספר חשבון</label><input id="g_account" value="${esc(b.bank_account)}" inputmode="numeric" dir="ltr"></div>
+      <div><label>על שם</label><input id="g_holder" value="${esc(b.bank_holder)}" placeholder="ועד הבית"></div>
+    </div>
+    <label>טלפון לביט / פייבוקס (לא חובה)</label><input id="g_bit" type="tel" inputmode="tel" dir="ltr" value="${esc(b.bit_phone)}">
+    <label>הערה נוספת לדיירים (לא חובה)</label>
+    <textarea id="g_info" placeholder="למשל: נא לציין מספר דירה בהעברה">${esc(b.payment_info || '')}</textarea>
+    <p class="muted">הפרטים יופיעו בתזכורות ובדף "שילמתי" של הדייר.</p>
     <div class="actions"><button class="btn" onclick="saveBilling()">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveBilling() {
   const methods = [...document.querySelectorAll('#g_methods .mchip.on')].map(x => x.dataset.k);
   if (!methods.length) return toast('צריך לפחות אמצעי תשלום אחד');
-  const s = { billing_frequency: $('g_freq').value, billing_start: $('g_start').value + '-01', payment_methods: methods, payment_info: $('g_info').value.trim() };
+  const s = { billing_frequency: $('g_freq').value, billing_start: $('g_start').value + '-01', payment_methods: methods, payment_info: $('g_info').value.trim(),
+    bank_name: $('g_bank').value.trim(), bank_branch: $('g_branch').value.trim(), bank_account: $('g_account').value.trim(),
+    bank_holder: $('g_holder').value.trim(), bit_phone: $('g_bit').value.trim() };
   if (!$('g_start').value) return toast('נא לבחור חודש התחלה');
   api('saveBilling', currentId, s).then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
 }
@@ -305,8 +408,10 @@ function openReminder(aptId) {
   const b = state.buildings.find(x => x.id === a.building_id);
   const l = ledger(a, b);
   const people = contactsOf(aptId).filter(c => c.active && c.phone).sort((x, y) => y.is_primary - x.is_primary);
+  const bank = bankLines(b);
+  const link = payUrl(a, -l.balance);
   const msg = c => `שלום ${c.name.split(' ')[0]} 👋\nתזכורת ידידותית מוועד הבית ${b.name}: לדירה ${a.number} יש יתרה לתשלום של ${nis(-l.balance)} עבור דמי ועד.` +
-    (b.payment_info ? `\n\nפרטי תשלום:\n${b.payment_info}` : '') + `\n\nאם כבר שילמת, אפשר להתעלם מההודעה. תודה! 🙏`;
+    (bank ? `\n\nפרטי תשלום:\n${bank}` : '') + `\n\nאחרי התשלום, נשמח שתאשרו כאן בלחיצה:\n${link}\n\nתודה! 🙏`;
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>

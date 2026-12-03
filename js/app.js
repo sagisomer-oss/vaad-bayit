@@ -15,7 +15,7 @@ const IS_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey && !/YOUR_/.test(CFG.su
 const sb = IS_DEMO ? null : window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 
 let userEmail = '';
-let state = { buildings: [], apartments: [], contacts: [], submissions: [], dues: [], payments: [], role: 'admin' };
+let state = { buildings: [], apartments: [], contacts: [], submissions: [], dues: [], payments: [], reports: [], role: 'admin' };
 let tab = 'apts'; // apts | pay
 let currentId = store('get', 'vaad.building');
 let mode = 'view'; // view | wizard
@@ -37,16 +37,16 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random(
 
 // ===================== נתונים: מצב תצוגה =====================
 const Mock = (() => {
-  let B = [], A = [], C = [], S = [], D = [], P = [], n = 0;
+  let B = [], A = [], C = [], S = [], D = [], P = [], R = [], n = 0;
   const id = () => 'm' + (++n);
-  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A, contacts: C, submissions: S, dues: D, payments: P, role: 'admin' }));
+  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A, contacts: C, submissions: S, dues: D, payments: P, reports: R.filter(r => r.status === 'pending'), role: 'admin' }));
   const dup = apt => A.some(x => x.building_id === apt.building_id && String(x.number) === String(apt.number).trim() && x.id !== apt.id);
   const blankApt = { family_name: '', is_rented: false, payer: 'owner' };
   const infoApt = a => ({ number: a.number, floor: a.floor, needs_parking: !a.parking, needs_storage: !a.storage });
   return {
     getData: () => copy(),
     createBuilding: (o, list) => {
-      const b = Object.assign({ id: id(), invite_token: uuid(), billing_start: today().slice(0, 7) + '-01', billing_frequency: 'monthly', payment_methods: ['bank'], payment_info: '' }, o); B.push(b);
+      const b = Object.assign({ id: id(), invite_token: uuid(), billing_start: today().slice(0, 7) + '-01', billing_frequency: 'monthly', payment_methods: ['bank'], payment_info: '', bank_name: '', bank_branch: '', bank_account: '', bank_holder: '', bit_phone: '' }, o); B.push(b);
       list.forEach(x => A.push(Object.assign({}, blankApt, x, { id: id(), building_id: b.id, invite_token: uuid() })));
       return Object.assign(copy(), { newId: b.id });
     },
@@ -110,7 +110,19 @@ const Mock = (() => {
       list.forEach(r => { D = D.filter(x => !(x.apartment_id === r.apartment_id && x.effective_from === r.effective_from)); D.push(Object.assign({ id: id() }, r)); });
       return copy();
     },
-    addPayment: p => { P.push(Object.assign({ id: id(), created_at: new Date().toISOString(), created_by: 'demo@vaad', voided_at: null }, p)); return copy(); },
+    addPayment: p => { const pid = id(); P.push(Object.assign({ id: pid, created_at: new Date().toISOString(), created_by: 'demo@vaad', voided_at: null }, p)); return Object.assign(copy(), { newId: pid }); },
+    payLinkInfo: tok => {
+      const a = A.find(x => x.invite_token === tok);
+      if (!a) return { building: { name: 'בניין לדוגמה', emoji: '🌻', color: 'violet', bank_name: 'בנק הפועלים', bank_branch: '600', bank_account: '123456', bank_holder: 'ועד הבית', bit_phone: '050-0000000', payment_methods: ['bank', 'bit', 'standing'] }, apartment: { number: '4', preferred_method: 'bank' } };
+      const b = B.find(x => x.id === a.building_id);
+      return { building: b, apartment: { number: a.number, preferred_method: a.preferred_method } };
+    },
+    submitPaymentReport: (tok, payload) => {
+      const a = A.find(x => x.invite_token === tok);
+      if (a) R.push(Object.assign({ id: id(), apartment_id: a.id, status: 'pending', created_at: new Date().toISOString() }, payload));
+      return true;
+    },
+    resolveReport: (rid, status, paymentId) => { R = R.map(r => r.id === rid ? Object.assign({}, r, { status, payment_id: paymentId || null }) : r); return copy(); },
     voidPayment: (pid, reason) => { P = P.map(x => x.id === pid ? Object.assign({}, x, { voided_at: new Date().toISOString(), void_reason: reason }) : x); return copy(); }
   };
 })();
@@ -125,34 +137,36 @@ function chk(r) {
 }
 const toB = o => ({ name: o.name, address: o.address || null, elevator: !!o.elevator, emoji: o.emoji || '🏢', color: o.color || 'violet' });
 const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet', invite_token: r.invite_token,
-  billing_start: r.billing_start || today().slice(0, 7) + '-01', billing_frequency: r.billing_frequency || 'monthly', payment_methods: r.payment_methods || ['bank'], payment_info: r.payment_info || '' });
+  billing_start: r.billing_start || today().slice(0, 7) + '-01', billing_frequency: r.billing_frequency || 'monthly', payment_methods: r.payment_methods || ['bank'], payment_info: r.payment_info || '',
+  bank_name: r.bank_name || '', bank_branch: r.bank_branch || '', bank_account: r.bank_account || '', bank_holder: r.bank_holder || '', bit_phone: r.bit_phone || '' });
 const toRow = a => ({
   building_id: a.building_id, number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
   parking: a.parking || null, storage: a.storage || null, notes: a.notes || null,
-  family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner'
+  family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner', preferred_method: a.preferred_method || null
 });
 const fromRow = r => ({
   id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
   rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || '',
-  family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token
+  family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token, preferred_method: r.preferred_method || ''
 });
 const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phone: r.phone || '', email: r.email || '', role: r.role,
   is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
 const Remote = {
   async getData() {
-    const [b, a, c, s, d, p, r] = await Promise.all([
+    const [b, a, c, s, d, p, r, pr] = await Promise.all([
       sb.from('buildings').select('*').order('created_at'),
       sb.from('apartments').select('*'),
       sb.from('contacts').select('*').order('created_at'),
       sb.from('submissions').select('*').eq('status', 'pending').order('created_at'),
       sb.from('apartment_dues').select('*'),
       sb.from('payments').select('*').order('received_at'),
-      sb.rpc('my_role')
+      sb.rpc('my_role'),
+      sb.from('payment_reports').select('*').eq('status', 'pending').order('created_at')
     ]);
-    chk(b); chk(a); chk(c); chk(s); chk(d); chk(p); chk(r);
+    chk(b); chk(a); chk(c); chk(s); chk(d); chk(p); chk(r); chk(pr);
     return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow), contacts: c.data.map(fromC), submissions: s.data,
-      dues: d.data, payments: p.data, role: r.data || 'member' };
+      dues: d.data, payments: p.data, reports: pr.data, role: r.data || 'member' };
   },
   async createBuilding(o, list) {
     const r = chk(await sb.from('buildings').insert(toB(o)).select().single());
@@ -197,8 +211,14 @@ const Remote = {
   async saveBilling(bid, o) { chk(await sb.from('buildings').update(o).eq('id', bid)); return Remote.getData(); },
   async setDues(list) { chk(await sb.from('apartment_dues').upsert(list, { onConflict: 'apartment_id,effective_from' })); return Remote.getData(); },
   async addPayment(p) {
-    chk(await sb.from('payments').insert({ apartment_id: p.apartment_id, amount: p.amount, received_at: p.received_at, method: p.method,
-      reference: p.reference || null, notes: p.notes || null }));
+    const r = chk(await sb.from('payments').insert({ apartment_id: p.apartment_id, amount: p.amount, received_at: p.received_at, method: p.method,
+      reference: p.reference || null, notes: p.notes || null }).select('id').single());
+    return Object.assign(await Remote.getData(), { newId: r.data.id });
+  },
+  async payLinkInfo(tok) { return chk(await sb.rpc('pay_link_info', { p_token: tok })).data; },
+  async submitPaymentReport(tok, payload) { return chk(await sb.rpc('submit_payment_report', { p_token: tok, p_payload: payload })).data; },
+  async resolveReport(rid, status, paymentId) {
+    chk(await sb.from('payment_reports').update({ status, payment_id: paymentId || null, reviewed_at: new Date().toISOString(), reviewed_by: userEmail }).eq('id', rid));
     return Remote.getData();
   },
   async voidPayment(pid, reason) {
@@ -924,6 +944,8 @@ function showError(e) {
 async function start() {
   const tok = new URLSearchParams(location.search).get('invite');
   if (tok) return startInvite(tok);
+  const ptok = new URLSearchParams(location.search).get('pay');
+  if (ptok) return startPayReport(ptok, new URLSearchParams(location.search).get('amt'));
   try {
     if (!IS_DEMO) {
       const { data } = await sb.auth.getSession();

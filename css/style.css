@@ -340,3 +340,15 @@ textarea.big-input { min-height: 0; }
 .pay-preview { margin-top: 14px; background: var(--soft); color: var(--a); border-radius: 14px; padding: 10px 12px; font-size: 14px; font-weight: 500; }
 .empty-box h2 { margin: 6px 0; }
 .mcell.m-future { background: #fff; border: 2px dashed var(--line); color: #b9b4cf; } .mcell.m-future.now { border-style: solid; border-color: var(--text); }
+
+/* דף "שילמתי" */
+.due-box { background: var(--grad); color: #fff; border-radius: 22px; padding: 16px; text-align: center; margin: 6px 0 4px; box-shadow: 0 14px 30px -16px var(--a); }
+.due-box small { display: block; opacity: .9; }
+.due-box b { font-size: 34px; font-weight: 800; }
+.bank-card { background: #fff; border-radius: 20px; padding: 6px 14px; margin-bottom: 10px; box-shadow: 0 2px 8px -5px rgba(30, 27, 46, .3); }
+.bank-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bank-row:last-child { border-bottom: 0; }
+.bank-row span { color: var(--muted); font-size: 14px; min-width: 60px; }
+.bank-row b { flex: 1; font-size: 17px; }
+.copy { background: var(--soft); color: var(--a); font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 10px; }
+.bal-side .pm { margin-top: 4px; font-size: 12px; color: var(--a); }

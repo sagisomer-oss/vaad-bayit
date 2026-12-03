@@ -123,3 +123,68 @@ function invSubmit() {
     .then(() => { inv.step = 'done'; renderInvite(); confetti(); })
     .catch(() => { btn.disabled = false; btn.textContent = 'שליחה ✓'; toast('השליחה נכשלה, נסו שוב'); });
 }
+
+// ===================== דף "שילמתי" לדייר (מגיע רק מקישור בתזכורת) =====================
+let pr = null;
+
+async function startPayReport(tok, amt) {
+  $('hdr').style.display = 'none';
+  try {
+    const info = await api('payLinkInfo', tok);
+    if (!info) return inviteMsg('🔗', 'הקישור לא תקין', 'בקשו מהוועד קישור חדש.');
+    const b = info.building;
+    const methods = b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank'];
+    pr = { tok, info, amount: amt && Number(amt) > 0 ? String(Number(amt)) : '', paid_on: today(), reference: '', note: '',
+      method: info.apartment.preferred_method && methods.includes(info.apartment.preferred_method) ? info.apartment.preferred_method : methods[0], done: false };
+    setTheme(b.color);
+    renderPayReport();
+  } catch (e) { inviteMsg('😕', 'משהו השתבש', 'נסו לפתוח את הקישור שוב בעוד רגע.'); }
+}
+
+function renderPayReport() {
+  const b = pr.info.building, a = pr.info.apartment;
+  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הדיווח לא נשלח באמת</div>' : '';
+  if (pr.done) {
+    $('app').innerHTML = `<div class="wz"><div class="wz-body enter"><div class="hero">🙏</div>
+      <h1 class="wz-title">תודה!</h1><p class="wz-sub">הוועד יקבל את הדיווח ויבדוק שהתשלום התקבל.<br>אפשר לסגור את הדף.</p></div></div>`;
+    return;
+  }
+  const methods = b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank'];
+  const copyBtn = v => `<button class="copy" onclick="copyText('${esc(v)}')">העתק</button>`;
+  const bank = b.bank_account ? `
+    <div class="bank-card">
+      <div class="bank-row"><span>בנק</span><b>${esc(b.bank_name || '')}</b></div>
+      ${b.bank_branch ? `<div class="bank-row"><span>סניף</span><b>${esc(b.bank_branch)}</b>${copyBtn(b.bank_branch)}</div>` : ''}
+      <div class="bank-row"><span>חשבון</span><b dir="ltr">${esc(b.bank_account)}</b>${copyBtn(b.bank_account)}</div>
+      ${b.bank_holder ? `<div class="bank-row"><span>על שם</span><b>${esc(b.bank_holder)}</b></div>` : ''}
+    </div>` : '';
+  const bit = b.bit_phone ? `<div class="bank-card"><div class="bank-row"><span>📱 ביט / פייבוקס</span><b dir="ltr">${esc(b.bit_phone)}</b>${copyBtn(b.bit_phone)}</div></div>` : '';
+  $('app').innerHTML = `<div class="wz">${demo}<div class="wz-body ${pr.entered ? '' : 'enter'}">
+    <div class="wz-top"><span></span><span class="apt-chip">${b.emoji} ${esc(b.name)} · דירה ${esc(a.number)}</span><span></span></div>
+    <h1 class="wz-title">אישור תשלום 💸</h1>
+    <p class="wz-sub">שילמתם דמי ועד? ספרו לנו, והגזבר יאשר.</p>
+    ${pr.amount ? `<div class="due-box"><small>הסכום בתזכורת</small><b>₪${Number(pr.amount).toLocaleString('he-IL')}</b></div>` : ''}
+    ${bank || bit ? `<p class="sec">לאן משלמים</p>${bank}${bit}` : ''}
+    <p class="sec">פרטי התשלום ששילמתם</p>
+    <div class="row">
+      <div><label>סכום (₪)</label><input class="big-input" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(pr.amount)}" oninput="pr.amount=this.value"></div>
+      <div><label>מתי שילמתם?</label><input class="big-input" type="date" max="${today()}" value="${esc(pr.paid_on)}" oninput="pr.paid_on=this.value"></div>
+    </div>
+    <label>איך שילמתם?</label>
+    <div class="seg big wrap">${methods.map(m => `<button class="${pr.method === m ? 'on' : ''}" onclick="pr.method='${m}';pr.entered=true;renderPayReport()">${METHODS[m] || m}</button>`).join('')}</div>
+    <label>אסמכתא (לא חובה)</label><input class="big-input" value="${esc(pr.reference)}" oninput="pr.reference=this.value" placeholder="מספר העברה">
+    <label>הערה (לא חובה)</label><input class="big-input" value="${esc(pr.note)}" oninput="pr.note=this.value" placeholder="למשל: שילמתי לרבעון">
+    <div class="wz-nav"><button class="cta" id="pr_send" onclick="sendPayReport()">שילמתי ✓</button></div>
+  </div></div>`;
+  pr.entered = true;
+}
+
+function sendPayReport() {
+  const amount = Number(pr.amount);
+  if (!(amount > 0)) return toast('נא להזין את הסכום ששילמתם');
+  if (!pr.paid_on) return toast('נא לבחור תאריך');
+  const btn = $('pr_send'); btn.disabled = true; btn.textContent = 'שולחים…';
+  api('submitPaymentReport', pr.tok, { amount, paid_on: pr.paid_on, method: pr.method, reference: pr.reference.trim(), note: pr.note.trim().slice(0, 500) })
+    .then(() => { pr.done = true; renderPayReport(); confetti(); })
+    .catch(() => { btn.disabled = false; btn.textContent = 'שילמתי ✓'; toast('השליחה נכשלה, נסו שוב'); });
+}
