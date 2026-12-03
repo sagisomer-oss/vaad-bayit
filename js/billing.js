@@ -170,14 +170,13 @@ function collectionView(b) {
 // ---------- כרטיס דמי ועד בעמוד הדירה ----------
 function duesCard(a, b) {
   if (a.dues_exempt) {
-    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">עריכה</button>` : ''}</div>
+    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
       <div class="exempt-box">🕊️ הדירה פטורה מדמי ועד${a.exempt_reason ? `<small>${esc(a.exempt_reason)}</small>` : ''}</div></div>`;
   }
   const l = ledger(a, b);
   if (l.status === 'norate') {
-    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2></div>
-      <p class="muted">עוד לא הוגדר תעריף לדירה.</p>
-      ${canPay() ? `<button class="btn2 block" onclick="openSetRate('${esc(a.id)}')">הגדרת תעריף</button>` : ''}</div>`;
+    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
+      <p class="muted">עוד לא הוגדר תעריף לדירה.</p></div>`;
   }
   const from = l.months.findIndex(m => m.k === addMonths(l.cur, -5));
   const strip = l.months.slice(Math.max(0, from), Math.max(0, from) + 12).filter(m => m.k >= l.start);
@@ -188,7 +187,7 @@ function duesCard(a, b) {
   const reps = reportsOf(a.id).length;
   return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
   <div class="card">
-    <div class="head-row"><h2>💰 דמי ועד <span class="rate-tag">${nis(l.monthly)} לחודש</span></h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">✏️ עריכה</button>` : ''}</div>
+    <div class="head-row"><h2>💰 דמי ועד <span class="rate-tag">${nis(l.monthly)} לחודש</span></h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
     <div class="bal-row">${big}
       <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
     ${planBox(a, l)}

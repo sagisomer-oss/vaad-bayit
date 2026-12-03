@@ -698,11 +698,10 @@ function renderAptPage() {
           <span class="pill">${a.is_rented ? '🔑 מושכרת' : '🏠 גרים בעלים'}</span>
         </div>
       </div>
-      <button class="icon-btn small" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button>
     </div>
 
     <div class="card">
-      <div class="head-row"><h2>אנשי קשר</h2><button class="btn2" onclick="openContact(null,'${esc(a.id)}')">+ איש קשר</button></div>
+      <div class="head-row"><h2>אנשי קשר</h2><button class="edit-ic" onclick="manageContacts('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
       ${active.length ? active.map(contactRow).join('') : `
         <div class="empty-box">
           <div class="empty-em">👥</div>
@@ -716,7 +715,7 @@ function renderAptPage() {
     ${active.length ? `<button class="share-row" onclick="shareApt('${esc(a.id)}')"><span>💬</span><div><b>שלח לדייר קישור לעדכון פרטים</b><small>הדייר ממלא, ואתה מאשר</small></div><span class="chev">‹</span></button>` : ''}
 
     <div class="card">
-      <div class="head-row"><h2>פרטי הדירה</h2><button class="btn2" onclick="openApt('${esc(a.id)}')">עריכה</button></div>
+      <div class="head-row"><h2>פרטי הדירה</h2><button class="edit-ic" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
       ${detail('קומה', floorName(a.floor))}
       ${detail('כיוון', a.direction)}
       ${detail('חדרים', a.rooms !== '' ? String(a.rooms) : '')}
@@ -748,6 +747,18 @@ function contactRow(c) {
 }
 
 // ---------- איש קשר ----------
+function manageContacts(aptId) {
+  const list = contactsOf(aptId).filter(c => c.active).sort((x, y) => y.is_primary - x.is_primary);
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>עריכת אנשי קשר</h2>
+    ${list.length ? list.map(c => `<button class="brow" onclick="openContact('${esc(c.id)}')"><span class="em">${esc((c.name || '?').charAt(0))}</span>
+      <span class="bt"><b>${esc(c.name)} ${c.is_primary ? '⭐' : ''}</b><small>${ROLES[c.role] || ''} · ${esc(c.phone)}</small></span><span class="chev">‹</span></button>`).join('')
+      : '<p class="muted">עוד אין אנשי קשר בדירה.</p>'}
+    <button class="btn block" onclick="openContact(null,'${esc(aptId)}')">+ הוספת איש קשר</button>
+  </div></div>`;
+}
 function openContact(id, aptId) {
   const c = state.contacts.find(x => x.id === id) ||
     { id: '', apartment_id: aptId, name: '', phone: '', email: '', role: 'owner', is_primary: !contactsOf(aptId).some(x => x.active) };
