@@ -272,3 +272,4 @@ textarea.big-input { min-height: 0; }
   font-size: 12px; line-height: 1.25; word-break: break-word; overflow-wrap: anywhere; padding: 0 1px; max-width: 100%; }
 .fl-n { font-size: 16px; color: var(--text); }
 .floor-label { flex-direction: column; gap: 2px; }
+.apt .fam { word-break: normal; overflow-wrap: break-word; }

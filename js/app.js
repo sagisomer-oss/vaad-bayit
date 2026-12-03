@@ -454,7 +454,7 @@ function aptCell(a) {
   const pend = pendingOf(a.id).length;
   return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
     ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
-    ${a.family_name ? `<div class="fam">${esc(a.family_name)}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}
+    ${a.family_name ? `<div class="fam">${esc(a.family_name).replace(/([\/\-־,])/g, '$1&#8203;')}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
 }
 
