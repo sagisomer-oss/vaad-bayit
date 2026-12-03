@@ -543,11 +543,7 @@ function openApt(id) {
     <div class="grip"></div>
     <h2>${a.id ? 'דירה ' + esc(a.number) : 'דירה חדשה'}</h2>
     <label>שם משפחה</label><input id="f_family" value="${esc(a.family_name)}" autocomplete="off">
-    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on');$('f_payer_box').style.display=this.querySelector('.sw.on')?'':'none'"><span>🔑 הדירה מושכרת</span><span class="sw ${a.is_rented ? 'on' : ''}" id="f_rented"></span></div>
-    <div id="f_payer_box" style="${a.is_rented ? '' : 'display:none'}">
-      <label>מי משלם ועד בית?</label>
-      <div class="seg" id="f_payer" data-v="${a.payer}"><button class="${a.payer !== 'tenant' ? 'on' : ''}" onclick="pickRole(this,'owner')">הבעלים</button><button class="${a.payer === 'tenant' ? 'on' : ''}" onclick="pickRole(this,'tenant')">השוכר</button></div>
-    </div>
+    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on')"><span>🔑 הדירה מושכרת</span><span class="sw ${a.is_rented ? 'on' : ''}" id="f_rented"></span></div>
     <div class="row">
       <div><label>מספר דירה</label><input id="f_number" value="${esc(a.number)}" inputmode="numeric"></div>
       <div><label>קומה (0 = קרקע)</label><input id="f_floor" type="number" value="${esc(a.floor)}" inputmode="numeric"></div>
@@ -575,7 +571,7 @@ function saveApt(id) {
   const rented = $('f_rented').classList.contains('on');
   const apt = {
     invite_token: prev.invite_token, family_name: $('f_family').value.trim(), is_rented: rented,
-    payer: rented ? $('f_payer').dataset.v : 'owner',
+    payer: prev.payer || 'owner',
     id: id, building_id: currentId, number: $('f_number').value.trim(), floor: $('f_floor').value,
     direction: $('f_direction').value, type: $('f_type').value, rooms: $('f_rooms').value,
     parking: $('f_parking').value.trim(), storage: $('f_storage').value.trim(), notes: $('f_notes').value.trim()
@@ -626,7 +622,6 @@ function renderAptPage() {
         <b>${a.family_name ? 'משפחת ' + esc(a.family_name) : 'עוד אין שם משפחה'}</b>
         <div class="pills">
           <span class="pill">${a.is_rented ? '🔑 מושכרת' : '🏠 גרים בעלים'}</span>
-          <span class="pill">💰 משלם: ${a.payer === 'tenant' ? 'השוכר' : 'הבעלים'}</span>
         </div>
       </div>
       <button class="icon-btn small" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button>
