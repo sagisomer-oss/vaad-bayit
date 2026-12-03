@@ -386,3 +386,4 @@ textarea.big-input { min-height: 0; }
 .pb-cell.muted b { color: var(--muted); font-weight: 500; }
 .pb-cell.warn { background: #fef3c7; } .pb-cell.warn b { color: #92400e; }
 .pb-cell.bad { background: #ffe4e6; } .pb-cell.bad b { color: #be123c; }
+.rate-tag { font-size: 13px; font-weight: 600; color: var(--a); background: var(--soft); border-radius: 99px; padding: 3px 10px; margin-inline-start: 6px; vertical-align: middle; }

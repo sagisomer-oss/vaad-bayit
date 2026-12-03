@@ -188,7 +188,7 @@ function duesCard(a, b) {
   const reps = reportsOf(a.id).length;
   return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
   <div class="card">
-    <div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">${nis(l.monthly)} לחודש ✏️</button>` : `<span class="muted">${nis(l.monthly)} לחודש</span>`}</div>
+    <div class="head-row"><h2>💰 דמי ועד <span class="rate-tag">${nis(l.monthly)} לחודש</span></h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">✏️ עריכה</button>` : ''}</div>
     <div class="bal-row">${big}
       <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
     ${planBox(a, l)}
@@ -225,7 +225,7 @@ function planBox(a, l) {
   }
   const cell = (label, value, cls = '') => `<div class="pb-cell ${cls}"><span>${label}</span><b>${value}</b></div>`;
   return `<div class="plan-box">
-    <div class="pb-head"><span>💳 הסדר תשלום</span>${canPay() ? `<button onclick="openSetRate('${esc(a.id)}')">עריכה</button>` : ''}</div>
+    <div class="pb-head"><span>💳 הסדר תשלום</span></div>
     <div class="pb-grid">
       ${cell('אמצעי תשלום', m ? esc(METHODS[m] || m) : 'לא הוגדר', m ? '' : 'muted')}
       ${cell('תדירות', esc(FREQ[l.freq].l))}
