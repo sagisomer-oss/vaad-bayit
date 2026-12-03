@@ -19,6 +19,8 @@ let state = { buildings: [], apartments: [] };
 let currentId = store('get', 'vaad.building');
 let mode = 'view'; // view | wizard
 let wiz = null;
+let selMode = false;
+let sel = new Set();
 
 function store(op, k, v) {
   try { return op === 'get' ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; }
@@ -46,7 +48,8 @@ const Mock = (() => {
       if (apt.id) A = A.map(x => x.id === apt.id ? apt : x); else A.push(Object.assign({}, apt, { id: id() }));
       return copy();
     },
-    deleteApartment: aid => { A = A.filter(x => x.id !== aid); return copy(); }
+    deleteApartment: aid => { A = A.filter(x => x.id !== aid); return copy(); },
+    bulkUpdate: (ids, patch) => { A = A.map(x => ids.includes(x.id) ? Object.assign({}, x, patch) : x); return copy(); }
   };
 })();
 
@@ -92,7 +95,15 @@ const Remote = {
                : await sb.from('apartments').insert(toRow(apt)));
     return Remote.getData();
   },
-  async deleteApartment(aid) { chk(await sb.from('apartments').delete().eq('id', aid)); return Remote.getData(); }
+  async deleteApartment(aid) { chk(await sb.from('apartments').delete().eq('id', aid)); return Remote.getData(); },
+  async bulkUpdate(ids, patch) {
+    const row = {};
+    if ('direction' in patch) row.direction = patch.direction || null;
+    if ('type' in patch) row.type = patch.type;
+    if ('rooms' in patch) row.rooms = patch.rooms === '' ? null : Number(patch.rooms);
+    chk(await sb.from('apartments').update(row).in('id', ids));
+    return Remote.getData();
+  }
 };
 
 function api(name, ...args) {
@@ -307,17 +318,28 @@ function renderHeader(b) {
     ${userEmail ? '<button class="logout" onclick="logout()">יציאה</button>' : ''}`;
 }
 
+function layout(bid) {
+  const apts = aptsOf(bid);
+  const byFloor = {};
+  apts.forEach(a => (byFloor[a.floor] = byFloor[a.floor] || []).push(a));
+  const numSort = (x, y) => (parseFloat(x.number) - parseFloat(y.number)) || String(x.number).localeCompare(String(y.number));
+  Object.values(byFloor).forEach(l => l.sort(numSort));
+  const floors = Object.keys(byFloor).map(Number).sort((x, y) => y - x);
+  const maxPos = Math.max(0, ...floors.map(f => byFloor[f].length));
+  return { apts, byFloor, floors, maxPos };
+}
+
 function renderBuilding() {
   const b = current();
   currentId = b.id;
   setTheme(b.color);
   renderHeader(b);
-  const apts = aptsOf(b.id);
-  const byFloor = {};
-  apts.forEach(a => (byFloor[a.floor] = byFloor[a.floor] || []).push(a));
-  const floors = Object.keys(byFloor).map(Number).sort((x, y) => y - x);
-  const numSort = (x, y) => (parseFloat(x.number) - parseFloat(y.number)) || String(x.number).localeCompare(String(y.number));
+  const { apts, byFloor, floors, maxPos } = layout(b.id);
   const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
+  const posChips = selMode && maxPos > 1 ? `
+    <div class="chips"><span class="chips-lbl">בחר לפי מיקום בקומה:</span>
+      ${Array.from({ length: maxPos }, (_, i) => `<button class="chip ${posAllSelected(byFloor, floors, i) ? 'on' : ''}" onclick="togglePos(${i})">${i + 1}</button>`).join('')}
+    </div>` : '';
   $('app').innerHTML = `${demo}
   <div class="stats">
     <div><b>${apts.length}</b><span>דירות</span></div>
@@ -326,20 +348,73 @@ function renderBuilding() {
   </div>
   <div class="card">
     <div class="head-row"><h2>הדירות</h2>
-      <div class="head-actions"><button class="btn2" onclick="editBuilding()">⚙️ הגדרות</button><button class="btn2" onclick="openApt()">+ דירה</button></div></div>
-    <p class="muted">לחץ על דירה כדי לערוך אותה</p>
+      <div class="head-actions">
+        ${selMode ? '' : '<button class="btn2" onclick="editBuilding()">⚙️</button><button class="btn2" onclick="enterSel()">☑️ עריכה מרובה</button><button class="btn2" onclick="openApt()">+ דירה</button>'}
+      </div></div>
+    <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לערוך אותה'}</p>
+    ${posChips}
     ${floors.length ? floors.map(f => `
-      <div class="floor"><div class="floor-label">${floorName(f)}</div>
-        <div class="apts">${byFloor[f].sort(numSort).map(aptCell).join('')}</div>
+      <div class="floor"><div class="floor-label ${selMode ? 'tappable' : ''}" ${selMode ? `onclick="toggleFloor(${f})"` : ''}>${floorName(f)}</div>
+        <div class="apts">${byFloor[f].map(aptCell).join('')}</div>
       </div>`).join('') : '<p class="muted">עדיין אין דירות. הוסף דירה ראשונה.</p>'}
-  </div>`;
+  </div>
+  ${selMode ? `<div class="selbar"><span><b>${sel.size}</b> נבחרו</span>
+      <button class="btn2" onclick="exitSel()">ביטול</button>
+      <button class="btn" onclick="openBulk()" ${sel.size ? '' : 'disabled'}>עדכון</button></div>` : ''}`;
 }
 
 function aptCell(a) {
-  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).join(' · ');
-  return `<div class="apt" onclick="openApt('${esc(a.id)}')"><b>${esc(a.number)}</b>
-    <div class="meta">${esc(meta) || '&nbsp;'}</div>
+  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).map(esc).join('<br>');
+  const on = selMode && sel.has(a.id);
+  return `<div class="apt ${on ? 'sel' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `openApt('${esc(a.id)}')`}">
+    ${on ? '<span class="check">✓</span>' : ''}<b>${esc(a.number)}</b>
+    <div class="meta">${meta || '&nbsp;'}</div>
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
+}
+
+// ===================== עריכה מרובה =====================
+function enterSel() { selMode = true; sel = new Set(); render(); }
+function exitSel() { selMode = false; sel = new Set(); render(); }
+function toggleApt(id) { sel.has(id) ? sel.delete(id) : sel.add(id); render(); }
+function toggleGroup(ids) {
+  const all = ids.length && ids.every(id => sel.has(id));
+  ids.forEach(id => all ? sel.delete(id) : sel.add(id));
+  render();
+}
+function toggleFloor(f) { toggleGroup(layout(currentId).byFloor[f].map(a => a.id)); }
+function posIds(byFloor, floors, i) { return floors.map(f => byFloor[f][i]).filter(Boolean).map(a => a.id); }
+function posAllSelected(byFloor, floors, i) { const ids = posIds(byFloor, floors, i); return ids.length && ids.every(id => sel.has(id)); }
+function togglePos(i) { const L = layout(currentId); toggleGroup(posIds(L.byFloor, L.floors, i)); }
+
+function openBulk() {
+  const KEEP = '__keep';
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>עדכון ${sel.size} דירות</h2>
+    <p class="muted">רק שדות שתשנה יעודכנו. השאר נשארים כמו שהם.</p>
+    <div class="row">
+      <div><label>כיוון</label><select id="k_direction"><option value="${KEEP}">ללא שינוי</option>${opts(DIRECTIONS, null)}</select></div>
+      <div><label>חדרים</label><input id="k_rooms" type="number" step="0.5" min="1" inputmode="decimal" placeholder="ללא שינוי"></div>
+    </div>
+    <label>סוג דירה</label><select id="k_type"><option value="${KEEP}">ללא שינוי</option>${opts(TYPES, null)}</select>
+    <div class="actions">
+      <button class="btn" onclick="saveBulk()">עדכון ✓</button>
+      <button class="btn2" onclick="closeModal()">ביטול</button>
+    </div>
+  </div></div>`;
+}
+function saveBulk() {
+  const patch = {};
+  const d = $('k_direction').value, t = $('k_type').value, r = $('k_rooms').value;
+  if (d !== '__keep') patch.direction = d;
+  if (t !== '__keep') patch.type = t;
+  if (r !== '') patch.rooms = Number(r);
+  if (!Object.keys(patch).length) return toast('לא שינית אף שדה');
+  const n = sel.size;
+  api('bulkUpdate', [...sel], patch).then(dt => {
+    state = dt; closeModal(); sel = new Set(); render(); toast(`עודכנו ${n} דירות ✓`);
+  }).catch(fail);
 }
 
 // ===================== החלפת בניין =====================
@@ -357,7 +432,7 @@ function openSwitcher() {
     <button class="brow add" onclick="startNewBuilding()"><span class="em">＋</span><span class="bt"><b>בניין חדש</b></span></button>
   </div></div>`;
 }
-function pickBuilding(id) { currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
+function pickBuilding(id) { selMode = false; sel = new Set(); currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
 
 // ===================== עריכת דירה =====================
 function openApt(id) {

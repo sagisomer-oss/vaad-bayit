@@ -30,7 +30,7 @@ header { position: sticky; top: 0; z-index: 5; background: var(--grad); color: #
 .bswitch .caret { opacity: .8; }
 .logout { background: rgba(255, 255, 255, .16); color: #fff; padding: 8px 12px; font-size: 13px; flex: none; }
 
-main { padding: 14px; max-width: 680px; margin: 0 auto; padding-bottom: 60px; }
+main { padding: 14px; max-width: 680px; margin: 0 auto; padding-bottom: 100px; }
 
 /* ---------- מסך בניין ---------- */
 .stats { display: flex; gap: 10px; margin-bottom: 14px; }
@@ -55,6 +55,21 @@ main { padding: 14px; max-width: 680px; margin: 0 auto; padding-bottom: 60px; }
 .apt b { display: block; font-size: 20px; }
 .apt .meta { font-size: 12px; color: var(--muted); }
 .tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--a); margin-top: 4px; font-weight: 500; }
+
+/* עריכה מרובה */
+.apt { position: relative; }
+.apt.sel { border-color: var(--a); background: var(--soft); }
+.apt .check { position: absolute; top: -7px; left: -7px; width: 22px; height: 22px; border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; display: grid; place-items: center; font-weight: 700; }
+.floor-label.tappable { cursor: pointer; color: var(--a); background: var(--soft); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 6px; }
+.chips-lbl { font-size: 13px; color: var(--muted); }
+.chip { width: 40px; height: 40px; padding: 0; border-radius: 12px; background: var(--bg); border: 2px solid var(--line); font-weight: 700; }
+.chip.on { border-color: var(--a); background: var(--grad); color: #fff; }
+.selbar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); width: calc(100% - 28px); max-width: 652px; z-index: 15;
+  display: flex; align-items: center; gap: 8px; background: #fff; border-radius: 22px; padding: 10px 10px 10px 14px; box-shadow: 0 14px 40px -12px rgba(30, 27, 46, .45); animation: up .25s; }
+.selbar span { flex: 1; font-size: 16px; padding-right: 6px; }
+.selbar b { color: var(--a); font-size: 20px; }
+.selbar .btn { padding: 12px 22px; }
 
 /* ---------- חלון תחתון ---------- */
 .sheet-bg { position: fixed; inset: 0; background: rgba(30, 27, 46, .4); display: flex; align-items: flex-end; justify-content: center; z-index: 20; animation: fade .2s; }
