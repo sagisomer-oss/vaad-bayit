@@ -1,5 +1,5 @@
 // גרסת האפליקציה. כשהיא משתנה ב-version.json, האפליקציה מתעדכנת לבד.
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 
 (async function checkUpdate() {
   try {

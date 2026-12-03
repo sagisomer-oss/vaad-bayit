@@ -15,7 +15,8 @@ const IS_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey && !/YOUR_/.test(CFG.su
 const sb = IS_DEMO ? null : window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 
 let userEmail = '';
-let state = { buildings: [], apartments: [], contacts: [], submissions: [] };
+let state = { buildings: [], apartments: [], contacts: [], submissions: [], dues: [], payments: [], role: 'admin' };
+let tab = 'apts'; // apts | pay
 let currentId = store('get', 'vaad.building');
 let mode = 'view'; // view | wizard
 let page = { name: 'building' }; // building | apt
@@ -36,16 +37,16 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random(
 
 // ===================== נתונים: מצב תצוגה =====================
 const Mock = (() => {
-  let B = [], A = [], C = [], S = [], n = 0;
+  let B = [], A = [], C = [], S = [], D = [], P = [], n = 0;
   const id = () => 'm' + (++n);
-  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A, contacts: C, submissions: S }));
+  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A, contacts: C, submissions: S, dues: D, payments: P, role: 'admin' }));
   const dup = apt => A.some(x => x.building_id === apt.building_id && String(x.number) === String(apt.number).trim() && x.id !== apt.id);
   const blankApt = { family_name: '', is_rented: false, payer: 'owner' };
   const infoApt = a => ({ number: a.number, floor: a.floor, needs_parking: !a.parking, needs_storage: !a.storage });
   return {
     getData: () => copy(),
     createBuilding: (o, list) => {
-      const b = Object.assign({ id: id(), invite_token: uuid() }, o); B.push(b);
+      const b = Object.assign({ id: id(), invite_token: uuid(), billing_start: today().slice(0, 7) + '-01', billing_frequency: 'monthly', payment_methods: ['bank'], payment_info: '' }, o); B.push(b);
       list.forEach(x => A.push(Object.assign({}, blankApt, x, { id: id(), building_id: b.id, invite_token: uuid() })));
       return Object.assign(copy(), { newId: b.id });
     },
@@ -103,7 +104,14 @@ const Mock = (() => {
       s.status = 'approved';
       return copy();
     },
-    rejectSubmission: sid => { S.find(x => x.id === sid).status = 'rejected'; return copy(); }
+    rejectSubmission: sid => { S.find(x => x.id === sid).status = 'rejected'; return copy(); },
+    saveBilling: (bid, o) => { B = B.map(b => b.id === bid ? Object.assign({}, b, o) : b); return copy(); },
+    setDues: list => {
+      list.forEach(r => { D = D.filter(x => !(x.apartment_id === r.apartment_id && x.effective_from === r.effective_from)); D.push(Object.assign({ id: id() }, r)); });
+      return copy();
+    },
+    addPayment: p => { P.push(Object.assign({ id: id(), created_at: new Date().toISOString(), created_by: 'demo@vaad', voided_at: null }, p)); return copy(); },
+    voidPayment: (pid, reason) => { P = P.map(x => x.id === pid ? Object.assign({}, x, { voided_at: new Date().toISOString(), void_reason: reason }) : x); return copy(); }
   };
 })();
 
@@ -116,7 +124,8 @@ function chk(r) {
   return r;
 }
 const toB = o => ({ name: o.name, address: o.address || null, elevator: !!o.elevator, emoji: o.emoji || '🏢', color: o.color || 'violet' });
-const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet', invite_token: r.invite_token });
+const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet', invite_token: r.invite_token,
+  billing_start: r.billing_start || today().slice(0, 7) + '-01', billing_frequency: r.billing_frequency || 'monthly', payment_methods: r.payment_methods || ['bank'], payment_info: r.payment_info || '' });
 const toRow = a => ({
   building_id: a.building_id, number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
@@ -132,14 +141,18 @@ const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phon
   is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
 const Remote = {
   async getData() {
-    const [b, a, c, s] = await Promise.all([
+    const [b, a, c, s, d, p, r] = await Promise.all([
       sb.from('buildings').select('*').order('created_at'),
       sb.from('apartments').select('*'),
       sb.from('contacts').select('*').order('created_at'),
-      sb.from('submissions').select('*').eq('status', 'pending').order('created_at')
+      sb.from('submissions').select('*').eq('status', 'pending').order('created_at'),
+      sb.from('apartment_dues').select('*'),
+      sb.from('payments').select('*').order('received_at'),
+      sb.rpc('my_role')
     ]);
-    chk(b); chk(a); chk(c); chk(s);
-    return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow), contacts: c.data.map(fromC), submissions: s.data };
+    chk(b); chk(a); chk(c); chk(s); chk(d); chk(p); chk(r);
+    return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow), contacts: c.data.map(fromC), submissions: s.data,
+      dues: d.data, payments: p.data, role: r.data || 'member' };
   },
   async createBuilding(o, list) {
     const r = chk(await sb.from('buildings').insert(toB(o)).select().single());
@@ -181,6 +194,17 @@ const Remote = {
     return chk(await sb.rpc('submit_invite', { p_token: tok, p_number: number, p_payload: payload })).data;
   },
   async approveSubmission(sid, replace) { chk(await sb.rpc('approve_submission', { p_id: sid, p_replace: !!replace })); return Remote.getData(); },
+  async saveBilling(bid, o) { chk(await sb.from('buildings').update(o).eq('id', bid)); return Remote.getData(); },
+  async setDues(list) { chk(await sb.from('apartment_dues').upsert(list, { onConflict: 'apartment_id,effective_from' })); return Remote.getData(); },
+  async addPayment(p) {
+    chk(await sb.from('payments').insert({ apartment_id: p.apartment_id, amount: p.amount, received_at: p.received_at, method: p.method,
+      reference: p.reference || null, notes: p.notes || null }));
+    return Remote.getData();
+  },
+  async voidPayment(pid, reason) {
+    chk(await sb.from('payments').update({ voided_at: new Date().toISOString(), voided_by: userEmail, void_reason: reason || null }).eq('id', pid));
+    return Remote.getData();
+  },
   async rejectSubmission(sid) {
     chk(await sb.from('submissions').update({ status: 'rejected', reviewed_at: new Date().toISOString(), reviewed_by: userEmail }).eq('id', sid));
     return Remote.getData();
@@ -423,7 +447,9 @@ function renderBuilding() {
     <div class="chips"><span class="chips-lbl">בחר לפי מיקום בקומה:</span>
       ${Array.from({ length: maxPos }, (_, i) => `<button class="chip ${posAllSelected(byFloor, floors, i) ? 'on' : ''}" onclick="togglePos(${i})">${i + 1}</button>`).join('')}
     </div>` : '';
-  $('app').innerHTML = `${demo}
+  const tabs = selMode ? '' : `<div class="tabs"><button class="${tab === 'apts' ? 'on' : ''}" onclick="tab='apts';render()">🏢 דירות</button><button class="${tab === 'pay' ? 'on' : ''}" onclick="tab='pay';render()">💰 גבייה</button></div>`;
+  if (tab === 'pay' && !selMode) { $('app').innerHTML = demo + tabs + collectionView(b); return; }
+  $('app').innerHTML = `${demo}${tabs}
   <div class="stats">
     <div><b>${apts.length}</b><span>דירות</span></div>
     <div><b>${floors.length}</b><span>קומות</span></div>
@@ -452,7 +478,8 @@ function aptCell(a) {
   const on = selMode && sel.has(a.id);
   const hasContacts = contactsOf(a.id).some(c => c.active);
   const pend = pendingOf(a.id).length;
-  return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
+  const pst = hasRate(a.id) ? STATUS[ledger(a, current()).status].c : '';
+  return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''} ${pst ? 'pay-' + pst : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
     ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
     ${a.family_name ? `<div class="fam">${esc(a.family_name).replace(/([\/\-־,])/g, '$1&#8203;')}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
@@ -498,6 +525,8 @@ function openBulk() {
       <div><label>חדרים</label><input id="k_rooms" type="number" step="0.5" min="1" inputmode="decimal" placeholder="ללא שינוי"></div>
     </div>
     <label>סוג דירה</label><select id="k_type"><option value="${KEEP}">ללא שינוי</option>${opts(TYPES, null)}</select>
+    ${canPay() ? `<div class="row"><div><label>דמי ועד חודשיים (₪)</label><input id="k_dues" type="number" inputmode="decimal" min="0" step="0.01" placeholder="ללא שינוי"></div>
+      <div><label>החל מחודש</label><input id="k_from" type="month" value="${curMonth()}"></div></div>` : ''}
     <div class="actions">
       <button class="btn" onclick="saveBulk()">עדכון ✓</button>
       <button class="btn2" onclick="closeModal()">ביטול</button>
@@ -510,9 +539,13 @@ function saveBulk() {
   if (d !== '__keep') patch.direction = d;
   if (t !== '__keep') patch.type = t;
   if (r !== '') patch.rooms = Number(r);
-  if (!Object.keys(patch).length) return toast('לא שינית אף שדה');
+  const duesEl = $('k_dues');
+  const duesList = duesEl && duesEl.value !== '' ? [...sel].map(id => ({ apartment_id: id, amount: Number(duesEl.value),
+    effective_from: (hasRate(id) ? $('k_from').value : current().billing_start.slice(0, 7)) + '-01' })) : [];
+  if (!Object.keys(patch).length && !duesList.length) return toast('לא שינית אף שדה');
   const n = sel.size;
-  api('bulkUpdate', [...sel], patch).then(dt => {
+  (Object.keys(patch).length ? api('bulkUpdate', [...sel], patch) : Promise.resolve(state))
+    .then(dt => duesList.length ? (state = dt, api('setDues', duesList)) : dt).then(dt => {
     state = dt; closeModal(); sel = new Set(); render(); toast(`עודכנו ${n} דירות ✓`);
   }).catch(fail);
 }
@@ -636,6 +669,8 @@ function renderAptPage() {
           <button class="btn" onclick="shareApt('${esc(a.id)}')">💬 שלח לדייר למילוי</button>
         </div>`}
     </div>
+
+    ${duesCard(a, b)}
 
     ${active.length ? `<button class="share-row" onclick="shareApt('${esc(a.id)}')"><span>💬</span><div><b>שלח לדייר קישור לעדכון פרטים</b><small>הדייר ממלא, ואתה מאשר</small></div><span class="chev">‹</span></button>` : ''}
 
