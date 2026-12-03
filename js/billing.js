@@ -1,8 +1,33 @@
 // ===================== גבייה =====================
 const FREQ = {
   monthly: { n: 1, l: 'חודשי' }, bimonthly: { n: 2, l: 'דו־חודשי' }, quarterly: { n: 3, l: 'רבעוני' },
-  semiannual: { n: 6, l: 'חצי שנתי' }, annual: { n: 12, l: 'שנתי' }, flexible: { n: 1, l: 'גמיש (ללא הגבלה)' }
+  semiannual: { n: 6, l: 'חצי שנתי' }, annual: { n: 12, l: 'שנתי' }
 };
+const FREQ_KEYS = ['monthly', 'bimonthly', 'quarterly', 'semiannual', 'annual'];
+const GRACE_DAYS = 5;
+function allowedFreqs(b) {
+  if (b.allowed_frequencies && b.allowed_frequencies.length) return FREQ_KEYS.filter(k => b.allowed_frequencies.includes(k));
+  return b.billing_frequency === 'flexible' ? FREQ_KEYS.slice() : [FREQ[b.billing_frequency] ? b.billing_frequency : 'monthly'];
+}
+const allowedMethods = b => (b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank']);
+const freqOf = (a, b) => { const al = allowedFreqs(b); return al.includes(a.pay_frequency) ? a.pay_frequency : al[0]; };
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+// מועד התשלום של תקופה: היום שבו יורדת הוראת הקבע, או ה-1 בחודש
+function dueDateOf(a, periodKey) {
+  const [y, m] = periodKey.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const day = a.preferred_method === 'standing' && a.so_day ? Math.min(Number(a.so_day), last) : 1;
+  return periodKey + '-' + String(day).padStart(2, '0');
+}
+function planText(pl) {
+  const parts = [];
+  if (pl.method) parts.push(METHODS[pl.method] || pl.method);
+  if (pl.frequency) parts.push(FREQ[pl.frequency] ? FREQ[pl.frequency].l : pl.frequency);
+  if (pl.method === 'standing' && pl.so_day) parts.push('יורדת ב-' + pl.so_day + ' לחודש');
+  if (pl.method === 'standing') parts.push(pl.so_end ? 'עד ' + monthLong(String(pl.so_end).slice(0, 7)) : 'ללא תאריך סיום');
+  return esc(parts.join(' · '));
+}
 const METHODS = { bank: 'העברה בנקאית', bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן', check: 'צ׳ק', standing: 'הוראת קבע', credit: 'אשראי' };
 
 const nis = n => '₪' + Number(n || 0).toLocaleString('he-IL', { maximumFractionDigits: 2 });
@@ -45,15 +70,20 @@ const paymentsOf = aptId => state.payments.filter(p => p.apartment_id === aptId)
 function ledger(apt, b, extra = 0) {
   const start = (b.billing_start || curMonth() + '-01').slice(0, 7);
   const cur = curMonth();
-  const f = FREQ[b.billing_frequency] || FREQ.monthly;
+  const fk = freqOf(apt, b);
+  const f = FREQ[fk];
   const idx = monthDiff(start, cur);
   const horizon = Math.max(idx, 0) + 24;
   const months = [];
   for (let i = 0; i <= horizon; i++) { const k = addMonths(start, i); months.push({ k, amt: rateFor(apt.id, k) }); }
   let dueEnd = -1;
-  if (idx >= 0) dueEnd = b.billing_frequency === 'flexible' ? idx : Math.floor(idx / f.n) * f.n + f.n - 1;
+  const p0 = idx >= 0 ? Math.floor(idx / f.n) * f.n : 0;
+  const periodKey = addMonths(start, p0);
+  const dueDate = dueDateOf(apt, periodKey);
+  const graceDate = addDays(dueDate, GRACE_DAYS);
+  if (idx >= 0) dueEnd = today() > graceDate ? p0 + f.n - 1 : p0 - 1;
   const dueNow = months.slice(0, dueEnd + 1).reduce((s, m) => s + m.amt, 0);
-  const pStart = idx >= 0 ? Math.floor(idx / f.n) * f.n : 0;
+  const pStart = p0;
   const periodAmount = months.slice(pStart, pStart + f.n).reduce((s, m) => s + m.amt, 0);
   const paid = state.payments.filter(p => p.apartment_id === apt.id && !p.voided_at).reduce((s, p) => s + Number(p.amount), 0) + extra;
   let rem = paid, paidThrough = null, broken = false;
@@ -63,13 +93,14 @@ function ledger(apt, b, extra = 0) {
     else if (rem > 0) { m.st = 'partial'; rem = 0; broken = true; }
     else { m.st = 'unpaid'; broken = true; }
   });
-  months.forEach((m, i) => { if (i > dueEnd && m.st === 'unpaid') m.st = 'future'; });
+  months.forEach((m, i) => { if (i > dueEnd && m.st === 'unpaid') m.st = i >= pStart && i < pStart + f.n && idx >= 0 ? 'due' : 'future'; });
   const balance = Math.round((paid - dueNow) * 100) / 100;
   let status = 'ok';
   if (!hasRate(apt.id)) status = 'norate';
-  else if (b.billing_frequency === 'flexible') status = paidThrough && paidThrough >= cur ? 'ok' : 'flex';
   else if (balance < 0) status = -balance < periodAmount ? 'partial' : 'late';
-  return { start, cur, months, dueNow, paid, balance, paidThrough, status, periodAmount, monthly: rateFor(apt.id, cur) || rateFor(apt.id, start) };
+  else if (idx >= 0 && months[pStart] && months[pStart].amt > 0 && months[pStart].st !== 'paid') status = 'due';
+  return { start, cur, months, dueNow, paid, balance, paidThrough, status, periodAmount, freq: fk, dueDate, graceDate, p0: pStart,
+    monthly: rateFor(apt.id, cur) || rateFor(apt.id, start) };
 }
 
 const STATUS = {
@@ -77,6 +108,7 @@ const STATUS = {
   partial: { c: 'partial', l: l => 'חסר ' + nis(-l.balance) },
   late: { c: 'late', l: l => 'חוב ' + nis(-l.balance) },
   flex: { c: 'flex', l: l => l.paidThrough ? 'שולם עד ' + monthShort(l.paidThrough) : 'טרם שולם' },
+  due: { c: 'flex', l: l => 'צפוי עד ' + fmtDate(l.dueDate).slice(0, -5) },
   norate: { c: 'none', l: () => 'לא הוגדר תעריף' }
 };
 
@@ -90,10 +122,9 @@ function collectionView(b) {
   const cm = curMonth();
   const ids = new Set(apts.map(a => a.id));
   const collected = state.payments.filter(p => ids.has(p.apartment_id) && !p.voided_at && p.received_at.slice(0, 7) === cm).reduce((s, p) => s + Number(p.amount), 0);
-  const order = { late: 0, partial: 1, flex: 2, norate: 3, ok: 4 };
+  const order = { late: 0, partial: 1, due: 2, flex: 2, norate: 3, ok: 4 };
   rows.sort((x, y) => (order[x.l.status] - order[y.l.status]) || (parseFloat(x.a.number) - parseFloat(y.a.number)));
   const pct = configured.length ? Math.round(ok / configured.length * 100) : 0;
-  const f = FREQ[b.billing_frequency] || FREQ.monthly;
   if (!configured.length) {
     return `<div class="card empty-box">
       <div class="empty-em">💰</div><h2>בוא נגדיר את דמי הוועד</h2>
@@ -111,8 +142,8 @@ function collectionView(b) {
       <div class="ring" style="--p:${pct}"><b>${ok}/${configured.length}</b><small>מעודכנים</small></div>
       <div class="sum-list">
         <div><span>נגבה החודש</span><b>${nis(collected)}</b></div>
-        <div><span>${b.billing_frequency === 'flexible' ? 'טרם שולם' : 'סה״כ חובות'}</span><b class="${debt && b.billing_frequency !== 'flexible' ? 'red' : ''}">${nis(debt)}</b></div>
-        <div><span>תדירות</span><b>${f.l}</b></div>
+        <div><span>סה״כ חובות</span><b class="${debt ? 'red' : ''}">${nis(debt)}</b></div>
+        <div><span>תדירויות</span><b class="small">${allowedFreqs(b).map(k => FREQ[k].l).join(', ')}</b></div>
       </div>
     </div>
     ${canPay() ? `<div class="res-actions"><button class="btn2" onclick="openDuesTemplate()">🏷️ תעריפים</button><button class="btn" onclick="openPayment()">+ רשום תשלום</button></div>` : ''}
@@ -122,7 +153,7 @@ function collectionView(b) {
     ${rows.map(({ a, l }) => `
       <div class="prow" onclick="goApt('${esc(a.id)}')">
         <span class="pnum st-${STATUS[l.status].c}">${esc(a.number)}</span>
-        <div class="pinfo"><b>${a.family_name ? esc(a.family_name) : 'דירה ' + esc(a.number)}</b><small>${l.monthly ? nis(l.monthly) + ' לחודש' : '—'}</small></div>
+        <div class="pinfo"><b>${a.family_name ? esc(a.family_name) : 'דירה ' + esc(a.number)}</b><small>${l.monthly ? nis(l.monthly) + ' לחודש · ' + FREQ[l.freq].l + (a.preferred_method === 'standing' ? ' · הו״ק' : '') : '—'}</small></div>
         <span class="chip-st st-${STATUS[l.status].c}">${STATUS[l.status].l(l)}</span>
         ${canPay() && l.status !== 'norate' ? `<button class="plus" onclick="event.stopPropagation();openPayment('${esc(a.id)}')" aria-label="רשום תשלום">+</button>` : ''}
       </div>`).join('')}
@@ -140,14 +171,16 @@ function duesCard(a, b) {
   const from = l.months.findIndex(m => m.k === addMonths(l.cur, -5));
   const strip = l.months.slice(Math.max(0, from), Math.max(0, from) + 12).filter(m => m.k >= l.start);
   const pays = paymentsOf(a.id);
-  const big = l.balance < 0 ? `<div class="bal st-${STATUS[l.status].c}"><small>${l.status === 'flex' ? 'טרם שולם' : 'לתשלום'}</small><b>${nis(-l.balance)}</b></div>`
+  const big = l.balance < 0 ? `<div class="bal st-${STATUS[l.status].c}"><small>לתשלום</small><b>${nis(-l.balance)}</b></div>`
+    : l.status === 'due' ? `<div class="bal st-flex"><small>תשלום צפוי עד ${fmtDate(l.dueDate)}</small><b>${nis(l.periodAmount)}</b></div>`
     : `<div class="bal st-ok"><small>${l.balance > 0 ? 'שולם מראש' : 'מעודכן'}</small><b>${l.balance > 0 ? nis(l.balance) : '✓'}</b></div>`;
   const reps = reportsOf(a.id).length;
   return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
   <div class="card">
     <div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">${nis(l.monthly)} לחודש ✏️</button>` : `<span class="muted">${nis(l.monthly)} לחודש</span>`}</div>
     <div class="bal-row">${big}
-      <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b>${a.preferred_method ? `<span class="pm">${METHODS[a.preferred_method] || ''}</span>` : ''}</div></div>
+      <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
+    <button class="plan-line" ${canPay() ? `onclick="openSetRate('${esc(a.id)}')"` : ''}>💳 ${a.preferred_method ? planText({ method: a.preferred_method, frequency: l.freq, so_day: a.so_day, so_end: a.so_end }) : FREQ[l.freq].l + ' · אמצעי תשלום לא הוגדר'}</button>
     <div class="mstrip">${strip.map(m => `<div class="mcell m-${m.st} ${m.k === l.cur ? 'now' : ''}"><span>${monthShort(m.k)}</span></div>`).join('')}</div>
     <div class="res-actions">
       ${canPay() ? `<button class="btn" onclick="openPayment('${esc(a.id)}')">+ רשום תשלום</button>` : ''}
@@ -211,9 +244,8 @@ function payDefaults(changedApt) {
   $('p_notes').value = (!changedApt && payCtx.note) || '';
   if (!changedApt && payCtx.amount) { $('p_amount').value = payCtx.amount; markMonths(0); payPreview(); return; }
   const l = ledger(a, b);
-  const f = FREQ[b.billing_frequency] || FREQ.monthly;
-  if (l.balance < 0 && b.billing_frequency !== 'flexible') { $('p_amount').value = -l.balance; markMonths(0); payPreview(); }
-  else payMonths(b.billing_frequency === 'flexible' ? 1 : f.n);
+  if (l.balance < 0) { $('p_amount').value = -l.balance; markMonths(0); payPreview(); }
+  else payMonths(FREQ[l.freq].n);
 }
 function markMonths(n) { document.querySelectorAll('#p_months .mchip').forEach(x => x.classList.toggle('on', Number(x.dataset.n) === n)); }
 function payMonths(n) {
@@ -286,12 +318,14 @@ function openVoid(id) {
   api('voidPayment', id, reason.trim()).then(d => { state = d; render(); toast('התשלום בוטל'); }).catch(fail);
 }
 
-// ---------- הגדרות תשלום לדירה ----------
+// ---------- הגדרות תשלום לדירה (תעריף + הסדר תשלום) ----------
 function openSetRate(aptId) {
   const a = state.apartments.find(x => x.id === aptId);
   const b = current();
   const from = hasRate(aptId) ? curMonth() : b.billing_start.slice(0, 7);
   const cur = rateFor(aptId, curMonth()) || rateFor(aptId, b.billing_start.slice(0, 7));
+  const methods = allowedMethods(b), freqs = allowedFreqs(b);
+  const m0 = methods.includes(a.preferred_method) ? a.preferred_method : (methods.length === 1 ? methods[0] : '');
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
@@ -300,24 +334,81 @@ function openSetRate(aptId) {
       <div><label>סכום חודשי (₪)</label><input id="r_amount" type="number" inputmode="decimal" min="0" step="0.01" value="${cur || ''}" data-orig="${cur || ''}"></div>
       <div><label>החל מחודש</label><input id="r_from" type="month" value="${from}"></div>
     </div>
-    <p class="muted">שינוי תעריף חל מהחודש שבחרת והלאה. חודשים קודמים נשארים בתעריף הקודם.</p>
-    <label>איך הדירה משלמת בדרך כלל?</label>
-    <select id="r_method"><option value="">לא ידוע</option>${Object.keys(METHODS).map(k => `<option value="${k}" ${a.preferred_method === k ? 'selected' : ''}>${METHODS[k]}</option>`).join('')}</select>
-    <p class="muted">ייבחר אוטומטית ברישום תשלום לדירה הזו.</p>
+    <p class="sec">💳 הסדר תשלום</p>
+    <label>אמצעי תשלום</label>
+    ${methods.length === 1 ? `<div class="fixed">${METHODS[methods[0]]} <small>(היחיד שהבניין מאשר)</small></div><input type="hidden" id="r_method" value="${methods[0]}">`
+      : `<select id="r_method" onchange="$('r_so').style.display=this.value==='standing'?'':'none'"><option value="">לא ידוע</option>${methods.map(k => `<option value="${k}" ${m0 === k ? 'selected' : ''}>${METHODS[k]}</option>`).join('')}</select>`}
+    <label>כל כמה זמן</label>
+    ${freqs.length === 1 ? `<div class="fixed">${FREQ[freqs[0]].l}</div><input type="hidden" id="r_freq" value="${freqs[0]}">`
+      : `<select id="r_freq">${freqs.map(k => `<option value="${k}" ${freqOf(a, b) === k ? 'selected' : ''}>${FREQ[k].l}</option>`).join('')}</select>`}
+    <div id="r_so" style="${m0 === 'standing' ? '' : 'display:none'}">
+      <div class="row">
+        <div><label>יום ירידה בחודש</label><input id="r_soday" type="number" inputmode="numeric" min="1" max="31" value="${esc(a.so_day)}" placeholder="למשל 10"></div>
+        <div><label>מסתיימת בחודש</label><input id="r_soend" type="month" value="${a.so_end ? String(a.so_end).slice(0, 7) : ''}"></div>
+      </div>
+      <p class="muted">השאר "מסתיימת" ריק אם אין תאריך סיום.</p>
+    </div>
     <div class="actions"><button class="btn" onclick="saveRate('${esc(aptId)}')">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveRate(aptId) {
-  const el = $('r_amount'), amount = Number(el.value), from = $('r_from').value, method = $('r_method').value;
+  const el = $('r_amount'), amount = Number(el.value), from = $('r_from').value;
   if (el.value === '' || !(amount >= 0)) return toast('נא להזין סכום');
   if (!from) return toast('נא לבחור חודש');
+  const method = $('r_method').value, freq = $('r_freq').value;
+  const soDay = method === 'standing' && $('r_soday').value ? Number($('r_soday').value) : null;
+  if (soDay != null && !(soDay >= 1 && soDay <= 31)) return toast('יום ירידה צריך להיות בין 1 ל-31');
+  const soEnd = method === 'standing' && $('r_soend').value ? $('r_soend').value + '-01' : null;
   const a = state.apartments.find(x => x.id === aptId);
   const rateChanged = el.value !== el.dataset.orig || !hasRate(aptId);
-  const steps = [];
+  const plan = { preferred_method: method, pay_frequency: freq, so_day: soDay, so_end: soEnd };
+  const planChanged = (a.preferred_method || '') !== method || (a.pay_frequency || '') !== freq || String(a.so_day || '') !== String(soDay || '') || String(a.so_end || '').slice(0, 7) !== String(soEnd || '').slice(0, 7);
   let chain = Promise.resolve(state);
   if (rateChanged) chain = chain.then(() => api('setDues', [{ apartment_id: aptId, amount, effective_from: from + '-01' }]));
-  if (method !== (a.preferred_method || '')) chain = chain.then(() => api('saveApartment', Object.assign({}, a, { preferred_method: method })));
+  if (planChanged) chain = chain.then(d => api('saveApartment', Object.assign({}, (d.apartments || []).find(x => x.id === aptId) || a, plan)));
   chain.then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
+}
+
+// ---------- התראות לגזבר ----------
+function computeAlerts(b) {
+  const out = [];
+  const t = today();
+  aptsOf(b.id).forEach(a => {
+    if (!hasRate(a.id)) return;
+    const l = ledger(a, b);
+    const who = 'דירה ' + a.number + (a.family_name ? ' (' + a.family_name + ')' : '');
+    const standing = a.preferred_method === 'standing';
+    if (standing && a.so_end) {
+      const end = String(a.so_end).slice(0, 10), d = daysBetween(t, end);
+      if (d < 0) out.push({ sev: 2, apt: a.id, icon: '🔚', text: `הוראת הקבע של ${who} הסתיימה ב-${fmtDate(end)}. כדאי לבקש חידוש או לעדכן הסדר.` });
+      else if (d <= 31) out.push({ sev: 1, apt: a.id, icon: '⏳', text: `הוראת הקבע של ${who} מסתיימת ב-${fmtDate(end)}.` });
+    }
+    const curPeriodPaid = l.months[l.p0] && l.months[l.p0].st === 'paid';
+    if (standing && l.balance < 0) {
+      out.push({ sev: 3, apt: a.id, icon: '⚠️', text: `הוראת הקבע של ${who} לא נקלטה${a.so_day ? ' (יורדת ב-' + a.so_day + ' לחודש)' : ''}. חסרים ${nis(-l.balance)}.` });
+    } else if (!standing && (l.status === 'late' || l.status === 'partial')) {
+      out.push({ sev: 2, apt: a.id, icon: '🔴', text: `${who} ${l.status === 'late' ? 'בפיגור' : 'שילמה חלקית'}: ${nis(-l.balance)} לתשלום.` });
+    }
+    if (!standing && FREQ[l.freq].n > 1 && l.paidThrough === l.cur && daysBetween(t, addMonths(l.cur, 1) + '-01') <= 10) {
+      out.push({ sev: 0, apt: a.id, icon: '📅', text: `${who} משלמת ${FREQ[l.freq].l}. התשלום הבא צפוי ב-${fmtDate(addMonths(l.cur, 1) + '-01')}.` });
+    }
+  });
+  return out.sort((x, y) => y.sev - x.sev);
+}
+function bellButton(b) {
+  const n = computeAlerts(b).filter(x => x.sev > 0).length;
+  try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (e) { /* לא נתמך */ }
+  return `<button class="bell" onclick="openAlerts()" aria-label="התראות">🔔${n ? `<span>${n}</span>` : ''}</button>`;
+}
+function openAlerts() {
+  const list = computeAlerts(current());
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>🔔 התראות</h2>
+    ${list.length ? list.map(x => `<button class="alert-row sev${x.sev}" onclick="goApt('${esc(x.apt)}')"><span>${x.icon}</span><div>${esc(x.text)}</div><span class="chev">‹</span></button>`).join('')
+      : '<div class="empty-box"><div class="empty-em">🎉</div><p>אין התראות. הכול מעודכן.</p></div>'}
+  </div></div>`;
 }
 
 // ---------- תבנית תעריפים ----------
@@ -370,10 +461,10 @@ function openBillingSettings() {
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>⚙️ הגדרות גבייה · ${esc(b.name)}</h2>
-    <div class="row">
-      <div><label>תדירות תשלום</label><select id="g_freq">${Object.keys(FREQ).map(k => `<option value="${k}" ${k === b.billing_frequency ? 'selected' : ''}>${FREQ[k].l}</option>`).join('')}</select></div>
-      <div><label>מתחילים לגבות מ</label><input id="g_start" type="month" value="${b.billing_start.slice(0, 7)}"></div>
-    </div>
+    <label>מתחילים לגבות מ</label><input id="g_start" type="month" value="${b.billing_start.slice(0, 7)}">
+    <label>תדירויות תשלום מותרות</label>
+    <div class="chips" id="g_freqs">${FREQ_KEYS.map(k => `<button class="mchip ${allowedFreqs(b).includes(k) ? 'on' : ''}" data-k="${k}" onclick="this.classList.toggle('on')">${FREQ[k].l}</button>`).join('')}</div>
+    <p class="muted">כל דירה בוחרת מתוכן. הראשונה ברשימה היא ברירת המחדל.</p>
     <label>אמצעי תשלום מקובלים</label>
     <div class="chips" id="g_methods">${Object.keys(METHODS).map(k => `<button class="mchip ${sel.has(k) ? 'on' : ''}" data-k="${k}" onclick="this.classList.toggle('on')">${METHODS[k]}</button>`).join('')}</div>
     <p class="sec">🏦 חשבון הבנק של הבניין</p>
@@ -395,7 +486,9 @@ function openBillingSettings() {
 function saveBilling() {
   const methods = [...document.querySelectorAll('#g_methods .mchip.on')].map(x => x.dataset.k);
   if (!methods.length) return toast('צריך לפחות אמצעי תשלום אחד');
-  const s = { billing_frequency: $('g_freq').value, billing_start: $('g_start').value + '-01', payment_methods: methods, payment_info: $('g_info').value.trim(),
+  const freqs = [...document.querySelectorAll('#g_freqs .mchip.on')].map(x => x.dataset.k);
+  if (!freqs.length) return toast('צריך לפחות תדירות אחת');
+  const s = { allowed_frequencies: freqs, billing_frequency: freqs[0], billing_start: $('g_start').value + '-01', payment_methods: methods, payment_info: $('g_info').value.trim(),
     bank_name: $('g_bank').value.trim(), bank_branch: $('g_branch').value.trim(), bank_account: $('g_account').value.trim(),
     bank_holder: $('g_holder').value.trim(), bit_phone: $('g_bit').value.trim() };
   if (!$('g_start').value) return toast('נא לבחור חודש התחלה');

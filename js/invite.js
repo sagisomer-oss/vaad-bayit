@@ -13,6 +13,10 @@ async function startInvite(tok) {
       contacts: [{ name: '', phone: '', email: '' }],
       owner: { name: '', phone: '', email: '' }
     };
+    const bm = info.building.payment_methods && info.building.payment_methods.length ? info.building.payment_methods : ['bank'];
+    const bf = info.building.allowed_frequencies && info.building.allowed_frequencies.length ? FREQ_KEYS.filter(k => info.building.allowed_frequencies.includes(k)) : ['monthly'];
+    inv.methods = bm; inv.freqs = bf;
+    inv.plan = { method: bm.length === 1 ? bm[0] : '', frequency: bf[0], so_day: '', so_end: '', no_end: true };
     setTheme(info.building.color);
     renderInvite();
   } catch (e) { inviteMsg('😕', 'משהו השתבש', 'נסו לפתוח את הקישור שוב בעוד רגע.'); }
@@ -89,6 +93,8 @@ function renderInvite() {
         ${a.needs_storage ? `<input class="big-input" placeholder="מספר מחסן" value="${esc(inv.storage)}" oninput="inv.storage=this.value">` : ''}
       </div>` : ''}
 
+    ${planSection(b)}
+
     <p class="sec">הערה לוועד <span class="muted">(לא חובה)</span></p>
     <textarea class="big-input" rows="2" oninput="inv.note=this.value">${esc(inv.note)}</textarea>
 
@@ -96,6 +102,26 @@ function renderInvite() {
     <div class="wz-nav"><button class="cta" id="i_send" onclick="invSubmit()">שליחה ✓</button></div>
   </div></div>`;
   inv.entered = true;
+}
+
+function planSection(b) {
+  const pl = inv.plan;
+  const bankInfo = b.bank_account ? `<small>🏦 ${esc(b.bank_name || '')}${b.bank_branch ? ', סניף ' + esc(b.bank_branch) : ''}, חשבון <span dir="ltr">${esc(b.bank_account)}</span></small>` : '';
+  const methodPart = inv.methods.length === 1
+    ? `<div class="fixed big">התשלום מתבצע ב${METHODS[inv.methods[0]] || inv.methods[0]}${inv.methods[0] === 'bank' ? bankInfo : ''}</div>`
+    : `<p class="q">איך תשלמו?</p><div class="seg big wrap">${inv.methods.map(m => `<button class="${pl.method === m ? 'on' : ''}" onclick="inv.plan.method='${m}';inv.entered=true;renderInvite()">${METHODS[m] || m}</button>`).join('')}</div>`;
+  const freqPart = inv.freqs.length === 1
+    ? `<div class="fixed big">משלמים ${FREQ[inv.freqs[0]].l}</div>`
+    : `<p class="q">כל כמה זמן?</p><div class="seg big wrap">${inv.freqs.map(k => `<button class="${pl.frequency === k ? 'on' : ''}" onclick="inv.plan.frequency='${k}';inv.entered=true;renderInvite()">${FREQ[k].l}</button>`).join('')}</div>`;
+  const so = pl.method === 'standing' ? `
+    <div class="cblock">
+      <p class="q">באיזה יום בחודש יורדת הוראת הקבע?</p>
+      <input class="big-input" type="number" inputmode="numeric" min="1" max="31" placeholder="למשל 10" value="${esc(pl.so_day)}" oninput="inv.plan.so_day=this.value">
+      <div class="toggle" onclick="inv.plan.no_end=${!pl.no_end};inv.entered=true;renderInvite()"><span>ללא תאריך סיום</span><span class="sw ${pl.no_end ? 'on' : ''}"></span></div>
+      ${pl.no_end ? '' : `<p class="q">באיזה חודש היא מסתיימת?</p><input class="big-input" type="month" value="${esc(pl.so_end)}" oninput="inv.plan.so_end=this.value">`}
+      <div style="height:10px"></div>
+    </div>` : '';
+  return `<p class="sec">איך תשלמו דמי ועד? 💳</p>${methodPart}${freqPart}${so}`;
 }
 
 function invPick(num) { inv.apt = inv.info.apartments.find(a => a.number === num); inv.step = 'form'; inv.entered = false; renderInvite(); window.scrollTo(0, 0); }
@@ -114,8 +140,17 @@ function invSubmit() {
     if (inv.owner.phone.trim() && !validPhone(inv.owner.phone)) return toast('הטלפון של בעל הדירה לא נראה תקין');
     contacts.push({ name: inv.owner.name.trim(), phone: inv.owner.phone.trim(), email: '', role: 'owner' });
   }
+  const pl = inv.plan;
+  if (!pl.method) return toast('נא לבחור איך תשלמו');
+  if (pl.method === 'standing') {
+    if (pl.so_day && !(Number(pl.so_day) >= 1 && Number(pl.so_day) <= 31)) return toast('יום הירידה צריך להיות בין 1 ל-31');
+    if (!pl.no_end && !pl.so_end) return toast('נא לבחור מתי הוראת הקבע מסתיימת');
+  }
+  const plan = { method: pl.method, frequency: pl.frequency,
+    so_day: pl.method === 'standing' && pl.so_day ? String(Number(pl.so_day)) : '',
+    so_end: pl.method === 'standing' && !pl.no_end && pl.so_end ? pl.so_end + '-01' : '' };
   const payload = {
-    family_name: inv.family_name.trim(), is_rented: inv.is_rented,
+    plan, family_name: inv.family_name.trim(), is_rented: inv.is_rented,
     parking: inv.parking.trim(), storage: inv.storage.trim(), note: inv.note.trim().slice(0, 500), contacts
   };
   const btn = $('i_send'); btn.disabled = true; btn.textContent = 'שולחים…';

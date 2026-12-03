@@ -46,7 +46,7 @@ const Mock = (() => {
   return {
     getData: () => copy(),
     createBuilding: (o, list) => {
-      const b = Object.assign({ id: id(), invite_token: uuid(), billing_start: today().slice(0, 7) + '-01', billing_frequency: 'monthly', payment_methods: ['bank'], payment_info: '', bank_name: '', bank_branch: '', bank_account: '', bank_holder: '', bit_phone: '' }, o); B.push(b);
+      const b = Object.assign({ id: id(), invite_token: uuid(), billing_start: today().slice(0, 7) + '-01', billing_frequency: 'monthly', payment_methods: ['bank'], allowed_frequencies: ['monthly'], payment_info: '', bank_name: '', bank_branch: '', bank_account: '', bank_holder: '', bit_phone: '' }, o); B.push(b);
       list.forEach(x => A.push(Object.assign({}, blankApt, x, { id: id(), building_id: b.id, invite_token: uuid() })));
       return Object.assign(copy(), { newId: b.id });
     },
@@ -79,7 +79,8 @@ const Mock = (() => {
       const b = B.find(x => x.invite_token === tok);
       if (b) return { mode: 'building', building: b, apartments: A.filter(x => x.building_id === b.id).map(infoApt) };
       // מצב תצוגה בדף חדש: בניין לדוגמה
-      return { mode: 'building', building: { name: 'בניין לדוגמה', emoji: '🌻', color: 'violet' },
+      return { mode: 'building', building: { name: 'בניין לדוגמה', emoji: '🌻', color: 'violet', payment_methods: ['bank', 'standing', 'bit'],
+        allowed_frequencies: ['monthly', 'quarterly', 'annual'], bank_name: 'הפועלים', bank_branch: '600', bank_account: '123456', bank_holder: 'ועד הבית' },
         apartments: [1, 2, 3, 4, 5, 6].map(k => ({ number: String(k), floor: Math.ceil(k / 2), needs_parking: k % 2 === 1, needs_storage: true })) };
     },
     submitInvite: (tok, number, payload) => {
@@ -92,7 +93,9 @@ const Mock = (() => {
       const s = S.find(x => x.id === sid); const p = s.payload;
       A = A.map(a => a.id !== s.apartment_id ? a : Object.assign({}, a, {
         family_name: p.family_name || a.family_name, is_rented: p.is_rented != null ? p.is_rented : a.is_rented,
-        payer: p.payer || a.payer, parking: a.parking || p.parking || '', storage: a.storage || p.storage || '' }));
+        payer: p.payer || a.payer, parking: a.parking || p.parking || '', storage: a.storage || p.storage || '' },
+        p.plan && p.plan.method ? { preferred_method: p.plan.method, pay_frequency: p.plan.frequency || a.pay_frequency,
+          so_day: p.plan.method === 'standing' ? p.plan.so_day || null : null, so_end: p.plan.method === 'standing' ? p.plan.so_end || null : null } : {}));
       if (replace) C = C.map(c => c.apartment_id === s.apartment_id && c.active ? Object.assign({}, c, { active: false, is_primary: false, left_at: today() }) : c);
       let hasPrimary = C.some(c => c.apartment_id === s.apartment_id && c.active && c.is_primary);
       (p.contacts || []).forEach(c => {
@@ -137,18 +140,20 @@ function chk(r) {
 }
 const toB = o => ({ name: o.name, address: o.address || null, elevator: !!o.elevator, emoji: o.emoji || '🏢', color: o.color || 'violet' });
 const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet', invite_token: r.invite_token,
-  billing_start: r.billing_start || today().slice(0, 7) + '-01', billing_frequency: r.billing_frequency || 'monthly', payment_methods: r.payment_methods || ['bank'], payment_info: r.payment_info || '',
+  billing_start: r.billing_start || today().slice(0, 7) + '-01', billing_frequency: r.billing_frequency || 'monthly', payment_methods: r.payment_methods || ['bank'], payment_info: r.payment_info || '', allowed_frequencies: r.allowed_frequencies || null,
   bank_name: r.bank_name || '', bank_branch: r.bank_branch || '', bank_account: r.bank_account || '', bank_holder: r.bank_holder || '', bit_phone: r.bit_phone || '' });
 const toRow = a => ({
   building_id: a.building_id, number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
   parking: a.parking || null, storage: a.storage || null, notes: a.notes || null,
-  family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner', preferred_method: a.preferred_method || null
+  family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner', preferred_method: a.preferred_method || null,
+  pay_frequency: a.pay_frequency || null, so_day: a.so_day ? Number(a.so_day) : null, so_end: a.so_end || null
 });
 const fromRow = r => ({
   id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
   rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || '',
-  family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token, preferred_method: r.preferred_method || ''
+  family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token, preferred_method: r.preferred_method || '',
+  pay_frequency: r.pay_frequency || '', so_day: r.so_day || '', so_end: r.so_end || ''
 });
 const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phone: r.phone || '', email: r.email || '', role: r.role,
   is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
@@ -442,7 +447,7 @@ function renderHeader(b) {
       <span class="bt"><b>${esc(b.name)}</b>${b.address ? `<small>${esc(b.address)}</small>` : ''}</span>
       <span class="caret">▾</span>
     </button>
-    ${userEmail ? '<button class="logout" onclick="logout()">יציאה</button>' : ''}`;
+    <div class="hdr-actions">${bellButton(b)}${userEmail ? '<button class="logout" onclick="logout()">יציאה</button>' : ''}</div>`;
 }
 
 function layout(bid) {
@@ -845,6 +850,7 @@ function subCard(s, a, aptId) {
       <small>${p.is_rented ? '🔑 שוכרים' : '🏠 בעלים גרים'} · ${new Date(s.created_at).toLocaleDateString('he-IL')}</small></div></div>
     ${(p.contacts || []).map(c => `<div class="sub-c"><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small dir="ltr">${esc(c.phone)}${c.email ? ' · ' + esc(c.email) : ''}</small></div>`).join('')}
     ${fills.length ? `<div class="sub-fill">🅿️ ימולא בדירה: ${fills.join(', ')}</div>` : ''}
+    ${p.plan && p.plan.method ? `<div class="sub-fill">💳 ${planText(p.plan)}</div>` : ''}
     ${p.note ? `<div class="sub-fill">📝 ${esc(p.note)}</div>` : ''}
     ${hasActive ? `<label class="check"><input type="checkbox" id="rep_${esc(s.id)}"> להעביר את אנשי הקשר הקיימים בדירה להיסטוריה</label>` : ''}
     <div class="actions">

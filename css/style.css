@@ -352,3 +352,22 @@ textarea.big-input { min-height: 0; }
 .bank-row b { flex: 1; font-size: 17px; }
 .copy { background: var(--soft); color: var(--a); font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 10px; }
 .bal-side .pm { margin-top: 4px; font-size: 12px; color: var(--a); }
+
+/* הסדר תשלום והתראות */
+.fixed { background: var(--bg); border-radius: 14px; padding: 12px 14px; font-weight: 600; }
+.fixed small { display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.fixed.big { background: #fff; margin-bottom: 10px; box-shadow: 0 2px 8px -5px rgba(30, 27, 46, .3); }
+.q { font-size: 14px; color: var(--muted); margin: 12px 0 6px; }
+.cblock .q:first-child { margin-top: 4px; }
+.plan-line { width: 100%; text-align: right; background: var(--bg); border-radius: 14px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; color: var(--text); }
+.sum-list b.small { font-size: 12px; text-align: left; max-width: 60%; }
+.mcell.m-due { background: #f1f5f9; color: #475569; border: 2px dashed #94a3b8; }
+.hdr-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.bell { position: relative; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: rgba(255, 255, 255, .18); font-size: 18px; }
+.bell span { position: absolute; top: -4px; left: -4px; min-width: 20px; height: 20px; border-radius: 99px; background: #f59e0b; color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; border: 2px solid #fff; }
+.alert-row { width: 100%; display: flex; align-items: center; gap: 10px; text-align: right; background: var(--bg); border-radius: 16px; padding: 12px; margin-bottom: 8px; font-size: 14px; border-right: 4px solid #cbd5e1; }
+.alert-row div { flex: 1; }
+.alert-row .chev { color: var(--muted); }
+.alert-row.sev3 { border-right-color: var(--late); background: #fff1f2; }
+.alert-row.sev2 { border-right-color: var(--warn); background: #fffbeb; }
+.alert-row.sev1 { border-right-color: var(--a); }

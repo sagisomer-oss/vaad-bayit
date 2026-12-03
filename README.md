@@ -18,7 +18,7 @@
 ### 1. Supabase
 1. נרשמים ב-supabase.com ויוצרים פרויקט חדש (אזור: Frankfurt / Europe).
 2. **SQL Editor ← New query** — מדביקים את `supabase/schema.sql`, מחליפים את `YOUR_EMAIL@example.com` באימייל שלך, ולוחצים **Run**.
-   אחר כך מריצים באותו אופן את העדכונים לפי הסדר: `supabase/002_multi_buildings.sql`, `supabase/003_residents.sql`, `supabase/004_payments.sql`, `supabase/005_bank_and_reports.sql`.
+   אחר כך מריצים באותו אופן את העדכונים לפי הסדר: `supabase/002_multi_buildings.sql`, `supabase/003_residents.sql`, `supabase/004_payments.sql`, `supabase/005_bank_and_reports.sql`, `supabase/006_payment_plans.sql`.
 3. **Authentication ← URL Configuration** — ב-Site URL וב-Redirect URLs שמים את כתובת האתר (ראו שלב 2).
 4. **Project Settings ← API** — מעתיקים את Project URL ואת המפתח הציבורי (anon / publishable) לקובץ `js/config.js`.
 
