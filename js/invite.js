@@ -13,10 +13,11 @@ async function startInvite(tok) {
       contacts: [{ name: '', phone: '', email: '' }],
       owner: { name: '', phone: '', email: '' }
     };
-    const bm = info.building.payment_methods && info.building.payment_methods.length ? info.building.payment_methods : ['bank'];
+    const bm = allowedMethods(info.building);
     const bf = info.building.allowed_frequencies && info.building.allowed_frequencies.length ? FREQ_KEYS.filter(k => info.building.allowed_frequencies.includes(k)) : ['monthly'];
     inv.methods = bm; inv.freqs = bf;
-    inv.plan = { method: bm.length === 1 ? bm[0] : '', frequency: bf[0], so_day: '', so_end: '', no_end: true };
+    inv.plan = { method: bm.length === 1 ? bm[0] : '', frequency: bf[0], standing: false, so_day: '', so_end: '', no_end: true };
+    if (info.current) prefillInvite(info.current, bm, bf);
     setTheme(info.building.color);
     renderInvite();
   } catch (e) { inviteMsg('😕', 'משהו השתבש', 'נסו לפתוח את הקישור שוב בעוד רגע.'); }
@@ -63,8 +64,8 @@ function renderInvite() {
       ${inv.info.mode === 'building' ? '<button class="icon-btn" onclick="inv.step=\'pick\';inv.entered=false;renderInvite()" aria-label="חזרה">→</button>' : '<span></span>'}
       <span class="apt-chip">${b.emoji} ${esc(b.name)} · דירה ${esc(a.number)}</span><span style="width:44px"></span>
     </div>
-    <h1 class="wz-title">נעים להכיר 😊</h1>
-    <p class="wz-sub">כמה פרטים קטנים, וסיימנו</p>
+    <h1 class="wz-title">${inv.mode === 'update' ? 'עדכון פרטים ✏️' : 'נעים להכיר 😊'}</h1>
+    <p class="wz-sub">${inv.mode === 'update' ? 'אלה הפרטים שרשומים אצלנו. בדקו ועדכנו מה שצריך' : 'כמה פרטים קטנים, וסיימנו'}</p>
 
     <p class="sec">שם המשפחה</p>
     <input class="big-input" id="i_family" placeholder="למשל: כהן" value="${esc(inv.family_name)}" oninput="inv.family_name=this.value" autocomplete="family-name">
@@ -86,11 +87,11 @@ function renderInvite() {
         <input class="big-input" placeholder="טלפון" type="tel" inputmode="tel" dir="ltr" value="${esc(inv.owner.phone)}" oninput="inv.owner.phone=this.value">
       </div>` : ''}
 
-    ${a.needs_parking || a.needs_storage ? `
-      <p class="sec">עוד פרט קטן 🅿️ <span class="muted">(השאירו ריק אם אין)</span></p>
+    ${a.needs_parking || a.needs_storage || inv.mode === 'update' ? `
+      <p class="sec">${inv.mode === 'update' ? 'חניה ומחסן 🅿️' : 'עוד פרט קטן 🅿️'} <span class="muted">(השאירו ריק אם אין)</span></p>
       <div class="row">
-        ${a.needs_parking ? `<input class="big-input" placeholder="מספר חניה" value="${esc(inv.parking)}" oninput="inv.parking=this.value">` : ''}
-        ${a.needs_storage ? `<input class="big-input" placeholder="מספר מחסן" value="${esc(inv.storage)}" oninput="inv.storage=this.value">` : ''}
+        ${a.needs_parking || inv.mode === 'update' ? `<input class="big-input" placeholder="מספר חניה" value="${esc(inv.parking)}" oninput="inv.parking=this.value">` : ''}
+        ${a.needs_storage || inv.mode === 'update' ? `<input class="big-input" placeholder="מספר מחסן" value="${esc(inv.storage)}" oninput="inv.storage=this.value">` : ''}
       </div>` : ''}
 
     ${planSection(b)}
@@ -114,15 +115,37 @@ function planSection(b) {
   const freqPart = inv.freqs.length === 1
     ? `<div class="fixed big">משלמים ${FREQ[inv.freqs[0]].l}</div>`
     : `<p class="q">כל כמה זמן?</p><div class="seg big wrap">${inv.freqs.map(k => `<button class="${pl.frequency === k ? 'on' : ''}" onclick="inv.plan.frequency='${k}';inv.entered=true;renderInvite()">${FREQ[k].l}</button>`).join('')}</div>`;
-  const so = pl.method === 'standing' ? `
-    <div class="cblock">
+  const canSo = SO_METHODS.includes(pl.method);
+  const so = canSo ? `
+    <div class="toggle" onclick="inv.plan.standing=${!pl.standing};inv.entered=true;renderInvite()"><span>🔁 משלמים בהוראת קבע?</span><span class="sw ${pl.standing ? 'on' : ''}"></span></div>
+    ${pl.standing ? `<div class="cblock" style="margin-top:10px">
       <p class="q">באיזה יום בחודש יורדת הוראת הקבע?</p>
       <input class="big-input" type="number" inputmode="numeric" min="1" max="31" placeholder="למשל 10" value="${esc(pl.so_day)}" oninput="inv.plan.so_day=this.value">
       <div class="toggle" onclick="inv.plan.no_end=${!pl.no_end};inv.entered=true;renderInvite()"><span>ללא תאריך סיום</span><span class="sw ${pl.no_end ? 'on' : ''}"></span></div>
       ${pl.no_end ? '' : `<p class="q">באיזה חודש היא מסתיימת?</p><input class="big-input" type="month" value="${esc(pl.so_end)}" oninput="inv.plan.so_end=this.value">`}
       <div style="height:10px"></div>
-    </div>` : '';
+    </div>` : ''}` : '';
   return `<p class="sec">איך תשלמו דמי ועד? 💳</p>${methodPart}${freqPart}${so}`;
+}
+
+function prefillInvite(cur, bm, bf) {
+  inv.mode = 'update';
+  inv.family_name = cur.family_name || '';
+  inv.is_rented = !!cur.is_rented;
+  inv.parking = cur.parking || ''; inv.storage = cur.storage || '';
+  const people = (cur.contacts || []).map(c => ({ name: c.name || '', phone: c.phone || '', email: c.email || '', role: c.role }));
+  const dwellers = people.filter(c => !inv.is_rented || c.role !== 'owner');
+  const owner = inv.is_rented ? people.find(c => c.role === 'owner') : null;
+  inv.contacts = dwellers.length ? dwellers : [{ name: '', phone: '', email: '' }];
+  if (owner) inv.owner = { name: owner.name, phone: owner.phone, email: owner.email };
+  const p = cur.plan || {};
+  const m = p.method === 'standing' ? 'bank' : p.method;
+  inv.plan = {
+    method: bm.includes(m) ? m : (bm.length === 1 ? bm[0] : ''),
+    frequency: bf.includes(p.frequency) ? p.frequency : bf[0],
+    standing: !!p.standing || p.method === 'standing',
+    so_day: p.so_day ? String(p.so_day) : '', so_end: p.so_end ? String(p.so_end).slice(0, 7) : '', no_end: !p.so_end
+  };
 }
 
 function invPick(num) { inv.apt = inv.info.apartments.find(a => a.number === num); inv.step = 'form'; inv.entered = false; renderInvite(); window.scrollTo(0, 0); }
@@ -131,12 +154,12 @@ function invAddContact() { inv.contacts.push({ name: '', phone: '', email: '' })
 function invDelContact(i) { inv.contacts.splice(i, 1); renderInvite(); }
 
 function invSubmit() {
-  const people = inv.contacts.map(c => ({ name: c.name.trim(), phone: c.phone.trim(), email: c.email.trim() })).filter(c => c.name || c.phone);
+  const people = inv.contacts.map(c => ({ name: c.name.trim(), phone: c.phone.trim(), email: c.email.trim(), fam: c.role === 'family' })).filter(c => c.name || c.phone);
   if (!inv.family_name.trim()) { toast('נא למלא שם משפחה'); $('i_family').focus(); return; }
   if (!people.length || people.some(c => !c.name)) return toast('נא למלא שם לכל איש קשר');
   if (people.some(c => !validPhone(c.phone))) return toast('אחד ממספרי הטלפון לא נראה תקין');
   const role = inv.is_rented ? 'tenant' : 'owner';
-  const contacts = people.map(c => Object.assign(c, { role }));
+  const contacts = people.map(c => ({ name: c.name, phone: c.phone, email: c.email, role: c.fam ? 'family' : role }));
   if (inv.is_rented && inv.owner.name.trim()) {
     if (inv.owner.phone.trim() && !validPhone(inv.owner.phone)) return toast('הטלפון של בעל הדירה לא נראה תקין');
     contacts.push({ name: inv.owner.name.trim(), phone: inv.owner.phone.trim(), email: '', role: 'owner' });
@@ -144,14 +167,16 @@ function invSubmit() {
   const pl = inv.plan;
   const exempt = inv.apt && inv.apt.exempt;
   if (!exempt && !pl.method) return toast('נא לבחור איך תשלמו');
-  if (pl.method === 'standing') {
+  const soOn = SO_METHODS.includes(pl.method) && pl.standing;
+  if (soOn) {
     if (pl.so_day && !(Number(pl.so_day) >= 1 && Number(pl.so_day) <= 31)) return toast('יום הירידה צריך להיות בין 1 ל-31');
     if (!pl.no_end && !pl.so_end) return toast('נא לבחור מתי הוראת הקבע מסתיימת');
   }
-  const plan = { method: pl.method, frequency: pl.frequency,
-    so_day: pl.method === 'standing' && pl.so_day ? String(Number(pl.so_day)) : '',
-    so_end: pl.method === 'standing' && !pl.no_end && pl.so_end ? pl.so_end + '-01' : '' };
+  const plan = { method: pl.method, frequency: pl.frequency, standing: soOn,
+    so_day: soOn && pl.so_day ? String(Number(pl.so_day)) : '',
+    so_end: soOn && !pl.no_end && pl.so_end ? pl.so_end + '-01' : '' };
   const payload = {
+    mode: inv.mode === 'update' ? 'update' : 'new',
     plan: exempt ? {} : plan, family_name: inv.family_name.trim(), is_rented: inv.is_rented,
     parking: inv.parking.trim(), storage: inv.storage.trim(), note: inv.note.trim().slice(0, 500), contacts
   };

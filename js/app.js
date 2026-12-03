@@ -75,7 +75,13 @@ const Mock = (() => {
     },
     inviteInfo: tok => {
       const a = A.find(x => x.invite_token === tok);
-      if (a) { const b = B.find(x => x.id === a.building_id); return { mode: 'apartment', building: b, apartments: [infoApt(a)] }; }
+      if (a) {
+        const b = B.find(x => x.id === a.building_id);
+        const current = a.invite_prefill ? { family_name: a.family_name, is_rented: a.is_rented, parking: a.parking, storage: a.storage,
+          plan: { method: a.preferred_method, frequency: a.pay_frequency, standing: a.standing_order, so_day: a.so_day, so_end: a.so_end },
+          contacts: C.filter(c => c.apartment_id === a.id && c.active).map(c => ({ name: c.name, phone: c.phone, email: c.email, role: c.role })) } : null;
+        return { mode: 'apartment', building: b, apartments: [Object.assign(infoApt(a), { exempt: !!a.dues_exempt })], current };
+      }
       const b = B.find(x => x.invite_token === tok);
       if (b) return { mode: 'building', building: b, apartments: A.filter(x => x.building_id === b.id).map(infoApt) };
       // מצב תצוגה בדף חדש: בניין לדוגמה
@@ -94,8 +100,14 @@ const Mock = (() => {
       A = A.map(a => a.id !== s.apartment_id ? a : Object.assign({}, a, {
         family_name: p.family_name || a.family_name, is_rented: p.is_rented != null ? p.is_rented : a.is_rented,
         payer: p.payer || a.payer, parking: a.parking || p.parking || '', storage: a.storage || p.storage || '' },
-        p.plan && p.plan.method ? { preferred_method: p.plan.method, pay_frequency: p.plan.frequency || a.pay_frequency,
-          so_day: p.plan.method === 'standing' ? p.plan.so_day || null : null, so_end: p.plan.method === 'standing' ? p.plan.so_end || null : null } : {}));
+        p.plan && p.plan.method ? { preferred_method: p.plan.method === 'standing' ? 'bank' : p.plan.method, pay_frequency: p.plan.frequency || a.pay_frequency,
+          standing_order: !!p.plan.standing || p.plan.method === 'standing',
+          so_day: p.plan.standing ? p.plan.so_day || null : null, so_end: p.plan.standing ? p.plan.so_end || null : null } : {},
+        p.mode === 'update' ? { parking: p.parking || '', storage: p.storage || '' } : {}, { invite_prefill: false }));
+      if (p.mode === 'update' && !replace) {
+        const ph = (p.contacts || []).map(c => String(c.phone || '').replace(/\D/g, '')).filter(Boolean);
+        C = C.map(c => c.apartment_id === s.apartment_id && c.active && !ph.includes(String(c.phone || '').replace(/\D/g, '')) ? Object.assign({}, c, { active: false, is_primary: false, left_at: today() }) : c);
+      }
       if (replace) C = C.map(c => c.apartment_id === s.apartment_id && c.active ? Object.assign({}, c, { active: false, is_primary: false, left_at: today() }) : c);
       let hasPrimary = C.some(c => c.apartment_id === s.apartment_id && c.active && c.is_primary);
       (p.contacts || []).forEach(c => {
@@ -107,6 +119,7 @@ const Mock = (() => {
       s.status = 'approved';
       return copy();
     },
+    setInvitePrefill: (aid, v) => { A = A.map(a => a.id === aid ? Object.assign({}, a, { invite_prefill: v }) : a); return copy(); },
     rejectSubmission: sid => { S.find(x => x.id === sid).status = 'rejected'; return copy(); },
     saveBilling: (bid, o) => { B = B.map(b => b.id === bid ? Object.assign({}, b, o) : b); return copy(); },
     setDues: list => {
@@ -148,14 +161,14 @@ const toRow = a => ({
   parking: a.parking || null, storage: a.storage || null, notes: a.notes || null,
   family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner', preferred_method: a.preferred_method || null,
   pay_frequency: a.pay_frequency || null, so_day: a.so_day ? Number(a.so_day) : null, so_end: a.so_end || null,
-  dues_exempt: !!a.dues_exempt, exempt_reason: a.exempt_reason || null
+  dues_exempt: !!a.dues_exempt, exempt_reason: a.exempt_reason || null, standing_order: !!a.standing_order
 });
 const fromRow = r => ({
   id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
   rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || '',
   family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token, preferred_method: r.preferred_method || '',
   pay_frequency: r.pay_frequency || '', so_day: r.so_day || '', so_end: r.so_end || '',
-  dues_exempt: !!r.dues_exempt, exempt_reason: r.exempt_reason || ''
+  dues_exempt: !!r.dues_exempt, exempt_reason: r.exempt_reason || '', standing_order: !!r.standing_order || r.preferred_method === 'standing'
 });
 const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phone: r.phone || '', email: r.email || '', role: r.role,
   is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
@@ -232,6 +245,7 @@ const Remote = {
     chk(await sb.from('payments').update({ voided_at: new Date().toISOString(), voided_by: userEmail, void_reason: reason || null }).eq('id', pid));
     return Remote.getData();
   },
+  async setInvitePrefill(aid, v) { chk(await sb.from('apartments').update({ invite_prefill: !!v }).eq('id', aid)); return Remote.getData(); },
   async rejectSubmission(sid) {
     chk(await sb.from('submissions').update({ status: 'rejected', reviewed_at: new Date().toISOString(), reviewed_by: userEmail }).eq('id', sid));
     return Remote.getData();
@@ -789,6 +803,19 @@ function copyText(t) {
 }
 function shareApt(aid) {
   const a = state.apartments.find(x => x.id === aid);
+  const hasData = a.family_name || contactsOf(aid).some(c => c.active) || a.preferred_method;
+  if (!hasData) return api('setInvitePrefill', aid, false).then(d => { state = d; shareAptLink(aid, false); }).catch(fail);
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>איזה טופס לשלוח לדירה ${esc(a.number)}?</h2>
+    <button class="brow" onclick="pickPrefill('${esc(aid)}', true)"><span class="em">📝</span><span class="bt"><b>עם הפרטים הקיימים</b><small>הדייר רואה מה רשום אצלנו ורק מעדכן</small></span></button>
+    <button class="brow" onclick="pickPrefill('${esc(aid)}', false)"><span class="em">🆕</span><span class="bt"><b>טופס ריק</b><small>הדייר ממלא הכול מחדש</small></span></button>
+  </div></div>`;
+}
+function pickPrefill(aid, v) { api('setInvitePrefill', aid, v).then(d => { state = d; shareAptLink(aid, v); }).catch(fail); }
+function shareAptLink(aid, prefill) {
+  const a = state.apartments.find(x => x.id === aid);
   const b = state.buildings.find(x => x.id === a.building_id);
   const primary = contactsOf(aid).find(c => c.active && c.is_primary && c.phone);
   const url = inviteUrl(a.invite_token);
@@ -797,7 +824,7 @@ function shareApt(aid) {
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>קישור אישי לדירה ${esc(a.number)}</h2>
-    <p class="muted">הדייר ימלא את הפרטים, והם יחכו לאישור שלך לפני שייכנסו לאפליקציה.</p>
+    <p class="muted">${prefill ? '📝 הטופס יכלול את הפרטים הקיימים. ' : '🆕 טופס ריק. '}הדייר ימלא, והפרטים יחכו לאישור שלך לפני שייכנסו לאפליקציה.</p>
     <div class="link-box" dir="ltr">${esc(url)}</div>
     ${primary ? `<button class="btn block" onclick="openWhatsApp(decodeURIComponent('${encodeURIComponent(text)}'),'${esc(primary.phone)}')">💬 שלח בוואטסאפ ל${esc(primary.name)}</button>` : ''}
     <button class="${primary ? 'btn2' : 'btn'} block" onclick="openWhatsApp(decodeURIComponent('${encodeURIComponent(text)}'))">💬 שלח בוואטסאפ (בחירת איש קשר)</button>
@@ -824,7 +851,7 @@ function regenToken(kind, id) {
   if (!confirm('הקישור הנוכחי יפסיק לעבוד. ליצור קישור חדש?')) return;
   api('newToken', kind, id).then(d => {
     state = d; toast('נוצר קישור חדש');
-    kind === 'building' ? shareBuilding() : shareApt(id);
+    kind === 'building' ? shareBuilding() : shareAptLink(id, !!(state.apartments.find(x => x.id === id) || {}).invite_prefill);
   }).catch(fail);
 }
 
@@ -848,13 +875,15 @@ function subCard(s, a, aptId) {
   if (p.parking && !a.parking) fills.push('חניה ' + esc(p.parking));
   if (p.storage && !a.storage) fills.push('מחסן ' + esc(p.storage));
   return `<div class="sub">
-    <div class="sub-head"><span class="sub-num">${esc(a.number)}</span><div><b>${p.family_name ? 'משפחת ' + esc(p.family_name) : 'ללא שם משפחה'}</b>
+    <div class="sub-head"><span class="sub-num">${esc(a.number)}</span><div><b>${p.family_name ? 'משפחת ' + esc(p.family_name) : 'ללא שם משפחה'}${p.mode === 'update' ? ' <span class="role">עדכון</span>' : ''}</b>
       <small>${p.is_rented ? '🔑 שוכרים' : '🏠 בעלים גרים'} · ${new Date(s.created_at).toLocaleDateString('he-IL')}</small></div></div>
     ${(p.contacts || []).map(c => `<div class="sub-c"><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small dir="ltr">${esc(c.phone)}${c.email ? ' · ' + esc(c.email) : ''}</small></div>`).join('')}
     ${fills.length ? `<div class="sub-fill">🅿️ ימולא בדירה: ${fills.join(', ')}</div>` : ''}
     ${p.plan && p.plan.method ? `<div class="sub-fill">💳 ${planText(p.plan)}</div>` : ''}
     ${p.note ? `<div class="sub-fill">📝 ${esc(p.note)}</div>` : ''}
-    ${hasActive ? `<label class="check"><input type="checkbox" id="rep_${esc(s.id)}"> להעביר את אנשי הקשר הקיימים בדירה להיסטוריה</label>` : ''}
+    ${p.mode === 'update' ? '<div class="sub-fill">📝 הדייר עדכן את הפרטים הקיימים. אנשי קשר שהוסרו בטופס יעברו להיסטוריה.</div>'
+      : hasActive ? `<label class="check"><input type="checkbox" id="rep_${esc(s.id)}"> להעביר את אנשי הקשר הקיימים בדירה להיסטוריה</label>` : ''}
+    ${p.mode === 'update' && (p.parking || p.storage) ? `<div class="sub-fill">🅿️ חניה: ${esc(p.parking || '—')} · מחסן: ${esc(p.storage || '—')}</div>` : ''}
     <div class="actions">
       <button class="btn" onclick="approveSub('${esc(s.id)}','${aptId ? esc(aptId) : ''}')">✓ אישור</button>
       <button class="btn-danger" onclick="rejectSub('${esc(s.id)}','${aptId ? esc(aptId) : ''}')">דחייה</button>
