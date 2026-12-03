@@ -197,6 +197,7 @@ function api(name, ...args) {
 // ===================== עזר =====================
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const floorName = f => Number(f) === 0 ? 'קרקע' : 'קומה ' + f;
+const floorShort = f => Number(f) === 0 ? 'קרקע' : '<span>קומה</span><b class="fl-n">' + f + '</b>';
 const $ = id => document.getElementById(id);
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -437,7 +438,7 @@ function renderBuilding() {
     <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לפתוח אותה'}</p>
     ${posChips}
     ${floors.length ? floors.map(f => `
-      <div class="floor"><div class="floor-label ${selMode ? 'tappable' : ''}" ${selMode ? `onclick="toggleFloor(${f})"` : ''}>${floorName(f)}</div>
+      <div class="floor"><div class="floor-label ${selMode ? 'tappable' : ''}" ${selMode ? `onclick="toggleFloor(${f})"` : ''}>${floorShort(f)}</div>
         <div class="apts">${byFloor[f].map(aptCell).join('')}</div>
       </div>`).join('') : '<p class="muted">עדיין אין דירות. הוסף דירה ראשונה.</p>'}
   </div>
@@ -453,8 +454,7 @@ function aptCell(a) {
   const pend = pendingOf(a.id).length;
   return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
     ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
-    <div class="fam">${a.family_name ? esc(a.family_name) : '&nbsp;'}</div>
-    <div class="meta">${meta || '&nbsp;'}</div>
+    ${a.family_name ? `<div class="fam">${esc(a.family_name)}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
 }
 
@@ -792,7 +792,7 @@ function subCard(s, a, aptId) {
   if (p.storage && !a.storage) fills.push('מחסן ' + esc(p.storage));
   return `<div class="sub">
     <div class="sub-head"><span class="sub-num">${esc(a.number)}</span><div><b>${p.family_name ? 'משפחת ' + esc(p.family_name) : 'ללא שם משפחה'}</b>
-      <small>${p.is_rented ? '🔑 שוכרים' : '🏠 בעלים גרים'} · משלם: ${p.payer === 'tenant' ? 'השוכר' : 'הבעלים'} · ${new Date(s.created_at).toLocaleDateString('he-IL')}</small></div></div>
+      <small>${p.is_rented ? '🔑 שוכרים' : '🏠 בעלים גרים'} · ${new Date(s.created_at).toLocaleDateString('he-IL')}</small></div></div>
     ${(p.contacts || []).map(c => `<div class="sub-c"><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small dir="ltr">${esc(c.phone)}${c.email ? ' · ' + esc(c.email) : ''}</small></div>`).join('')}
     ${fills.length ? `<div class="sub-fill">🅿️ ימולא בדירה: ${fills.join(', ')}</div>` : ''}
     ${p.note ? `<div class="sub-fill">📝 ${esc(p.note)}</div>` : ''}

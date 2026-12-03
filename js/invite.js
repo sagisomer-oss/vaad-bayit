@@ -9,7 +9,7 @@ async function startInvite(tok) {
     inv = {
       tok, info, step: info.mode === 'apartment' ? 'form' : 'pick',
       apt: info.mode === 'apartment' ? info.apartments[0] : null,
-      family_name: '', is_rented: false, payer: 'owner', parking: '', storage: '', note: '',
+      family_name: '', is_rented: false, parking: '', storage: '', note: '',
       contacts: [{ name: '', phone: '', email: '' }],
       owner: { name: '', phone: '', email: '' }
     };
@@ -80,11 +80,6 @@ function renderInvite() {
       <div class="cblock">
         <input class="big-input" placeholder="שם בעל/ת הדירה" value="${esc(inv.owner.name)}" oninput="inv.owner.name=this.value">
         <input class="big-input" placeholder="טלפון" type="tel" inputmode="tel" dir="ltr" value="${esc(inv.owner.phone)}" oninput="inv.owner.phone=this.value">
-      </div>
-      <p class="sec">מי משלם את דמי הוועד?</p>
-      <div class="seg big">
-        <button class="${inv.payer === 'tenant' ? 'on' : ''}" onclick="inv.payer='tenant';inv.entered=true;renderInvite()">אנחנו</button>
-        <button class="${inv.payer !== 'tenant' ? 'on' : ''}" onclick="inv.payer='owner';inv.entered=true;renderInvite()">בעל/ת הדירה</button>
       </div>` : ''}
 
     ${a.needs_parking || a.needs_storage ? `
@@ -104,7 +99,7 @@ function renderInvite() {
 }
 
 function invPick(num) { inv.apt = inv.info.apartments.find(a => a.number === num); inv.step = 'form'; inv.entered = false; renderInvite(); window.scrollTo(0, 0); }
-function invRented(v) { inv.is_rented = v; if (!v) inv.payer = 'owner'; renderInvite(); }
+function invRented(v) { inv.is_rented = v; renderInvite(); }
 function invAddContact() { inv.contacts.push({ name: '', phone: '', email: '' }); renderInvite(); }
 function invDelContact(i) { inv.contacts.splice(i, 1); renderInvite(); }
 
@@ -120,7 +115,7 @@ function invSubmit() {
     contacts.push({ name: inv.owner.name.trim(), phone: inv.owner.phone.trim(), email: '', role: 'owner' });
   }
   const payload = {
-    family_name: inv.family_name.trim(), is_rented: inv.is_rented, payer: inv.is_rented ? inv.payer : 'owner',
+    family_name: inv.family_name.trim(), is_rented: inv.is_rented,
     parking: inv.parking.trim(), storage: inv.storage.trim(), note: inv.note.trim().slice(0, 500), contacts
   };
   const btn = $('i_send'); btn.disabled = true; btn.textContent = 'שולחים…';
