@@ -1,0 +1,51 @@
+:root{--bg:#f4f5f7;--card:#fff;--text:#1d2330;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--accent-soft:#e8efff;--danger:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--text);font-size:16px}
+header{position:sticky;top:0;background:var(--accent);color:#fff;padding:14px 16px;z-index:5}
+header b{font-size:19px}
+header small{display:block;font-size:13px;opacity:.85}
+main{padding:14px;max-width:640px;margin:0 auto;padding-bottom:60px}
+.card{background:var(--card);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+h2{font-size:17px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
+input,select,textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text)}
+textarea{min-height:70px}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+.check{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--text);font-size:16px}
+.check input{width:22px;height:22px}
+button{font:inherit;border:0;border-radius:10px;padding:12px 16px;cursor:pointer}
+.btn{background:var(--accent);color:#fff;font-weight:600}
+.block{width:100%;margin-top:14px}
+.btn2{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.btn-danger{background:#fde8e8;color:var(--danger);font-weight:600}
+.floor-row{display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+.floor-row:last-child{border-bottom:0}
+.stepper{display:flex;align-items:center;gap:10px}
+.stepper button{width:40px;height:40px;padding:0;background:var(--accent-soft);color:var(--accent);font-size:22px;font-weight:700}
+.stepper span{min-width:22px;text-align:center;font-weight:700;font-size:18px}
+.seg{display:flex;gap:8px;margin-top:4px}
+.seg button{flex:1;background:#fff;border:1px solid var(--line);padding:10px 6px;font-size:14px}
+.seg button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.floor{display:flex;gap:8px;align-items:stretch;margin-bottom:8px}
+.floor-label{width:52px;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--muted);text-align:center;background:var(--bg);border-radius:10px}
+.apts{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px}
+.apt{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 4px;text-align:center;cursor:pointer}
+.apt:active{background:var(--accent-soft)}
+.apt b{display:block;font-size:20px}
+.apt .meta{font-size:12px;color:var(--muted)}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:6px;background:#fff4e0;color:#9a5b00;margin-top:3px}
+.summary{display:flex;gap:8px;text-align:center;margin-top:10px}
+.summary div{flex:1;background:var(--bg);border-radius:10px;padding:8px;font-size:13px;color:var(--muted)}
+.summary b{display:block;font-size:22px;color:var(--text)}
+.muted{color:var(--muted);font-size:14px}
+.head-row{display:flex;justify-content:space-between;align-items:center}
+.head-row button{padding:8px 12px;font-size:14px}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+.sheet{background:#fff;width:100%;max-width:640px;border-radius:18px 18px 0 0;padding:18px;max-height:92vh;overflow:auto}
+.actions{display:flex;gap:10px;margin-top:18px}.actions .btn{flex:2}.actions button{flex:1}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2330;color:#fff;padding:10px 16px;border-radius:10px;z-index:30;font-size:14px}
+.demo{background:#fff4e0;color:#9a5b00;padding:8px 12px;border-radius:10px;font-size:13px;margin-bottom:12px}
+.loading{text-align:center;color:var(--muted);padding:40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+header .logout{background:rgba(255,255,255,.18);color:#fff;padding:6px 10px;font-size:13px;flex:none}
+@media (min-width:900px){main{max-width:900px}.apts{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}}
