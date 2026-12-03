@@ -1,79 +1,98 @@
+// ===================== הגדרות =====================
 const DIRECTIONS = ['', 'צפון', 'דרום', 'מזרח', 'מערב', 'צפון-מזרח', 'צפון-מערב', 'דרום-מזרח', 'דרום-מערב'];
 const TYPES = ['רגילה', 'דירת גן', 'פנטהאוז', 'מיני פנטהאוז', 'דופלקס'];
+const EMOJIS = ['🏢', '🏠', '🏡', '🏘️', '🏙️', '🌴', '🌻', '🐝', '🌈', '⭐'];
+const THEMES = {
+  violet: ['#7c3aed', '#ec4899'],
+  ocean: ['#0ea5e9', '#6366f1'],
+  sunset: ['#f97316', '#e11d48'],
+  mint: ['#10b981', '#0ea5e9'],
+  lemon: ['#eab308', '#f97316']
+};
+
 const CFG = window.VAAD_CONFIG || {};
 const IS_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey && !/YOUR_/.test(CFG.supabaseUrl + CFG.supabaseAnonKey) && window.supabase);
 const sb = IS_DEMO ? null : window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+
 let userEmail = '';
+let state = { buildings: [], apartments: [] };
+let currentId = store('get', 'vaad.building');
+let mode = 'view'; // view | wizard
+let wiz = null;
 
-let state = { building: {}, apartments: [] };
-let wiz = { name: '', address: '', elevator: false, ground: false, numbering: 'running',
-  floors: [{ floor: 1, count: 3 }, { floor: 2, count: 3 }, { floor: 3, count: 4 }] };
+function store(op, k, v) {
+  try { return op === 'get' ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; }
+}
+const current = () => state.buildings.find(b => b.id === currentId) || state.buildings[0];
+const aptsOf = id => state.apartments.filter(a => a.building_id === id);
 
-// ---------- גישה לשרת (או מצב תצוגה בלי שרת) ----------
+// ===================== נתונים: מצב תצוגה =====================
 const Mock = (() => {
-  let b = {}, a = [], n = 0;
-  const copy = () => JSON.parse(JSON.stringify({ building: b, apartments: a }));
-  const dup = apt => a.some(x => String(x.number) === String(apt.number).trim() && x.id !== apt.id);
+  let B = [], A = [], n = 0;
+  const id = () => 'm' + (++n);
+  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A }));
+  const dup = apt => A.some(x => x.building_id === apt.building_id && String(x.number) === String(apt.number).trim() && x.id !== apt.id);
   return {
     getData: () => copy(),
-    saveBuilding: o => { b = { name: o.name, address: o.address, elevator: !!o.elevator }; return copy(); },
-    generateApartments: list => { if (a.length) throw new Error('כבר קיימות דירות בבניין');
-      a = list.map(x => Object.assign({}, x, { id: 'm' + (++n) })); return copy(); },
-    saveApartment: apt => { if (dup(apt)) throw new Error('כבר קיימת דירה מספר ' + apt.number);
-      if (apt.id) a = a.map(x => x.id === apt.id ? apt : x); else a.push(Object.assign({}, apt, { id: 'm' + (++n) }));
-      return copy(); },
-    deleteApartment: id => { a = a.filter(x => x.id !== id); return copy(); }
+    createBuilding: (o, list) => {
+      const b = Object.assign({ id: id() }, o); B.push(b);
+      list.forEach(x => A.push(Object.assign({}, x, { id: id(), building_id: b.id })));
+      return Object.assign(copy(), { newId: b.id });
+    },
+    saveBuilding: (bid, o) => { B = B.map(b => b.id === bid ? Object.assign({}, b, o) : b); return copy(); },
+    deleteBuilding: bid => { B = B.filter(b => b.id !== bid); A = A.filter(a => a.building_id !== bid); return copy(); },
+    saveApartment: apt => {
+      if (dup(apt)) throw new Error('כבר קיימת דירה מספר ' + apt.number);
+      if (apt.id) A = A.map(x => x.id === apt.id ? apt : x); else A.push(Object.assign({}, apt, { id: id() }));
+      return copy();
+    },
+    deleteApartment: aid => { A = A.filter(x => x.id !== aid); return copy(); }
   };
 })();
 
-// ---------- שרת: Supabase ----------
+// ===================== נתונים: Supabase =====================
 function chk(r) {
   if (r.error) {
-    if (r.error.code === '23505') throw new Error('כבר קיימת דירה עם המספר הזה');
+    if (r.error.code === '23505') throw new Error('כבר קיימת דירה עם המספר הזה בבניין');
     throw new Error(r.error.message);
   }
   return r;
 }
+const toB = o => ({ name: o.name, address: o.address || null, elevator: !!o.elevator, emoji: o.emoji || '🏢', color: o.color || 'violet' });
+const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet' });
 const toRow = a => ({
-  number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
+  building_id: a.building_id, number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
   parking: a.parking || null, storage: a.storage || null, notes: a.notes || null
 });
 const fromRow = r => ({
-  id: r.id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
+  id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
   rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || ''
 });
 const Remote = {
   async getData() {
     const [b, a] = await Promise.all([
-      sb.from('building').select('*').eq('id', 1).maybeSingle(),
+      sb.from('buildings').select('*').order('created_at'),
       sb.from('apartments').select('*')
     ]);
     chk(b); chk(a);
-    return {
-      building: b.data ? { name: b.data.name, address: b.data.address || '', elevator: !!b.data.elevator } : {},
-      apartments: a.data.map(fromRow)
-    };
+    return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow) };
   },
-  async saveBuilding(o) {
-    chk(await sb.from('building').upsert({ id: 1, name: o.name, address: o.address, elevator: !!o.elevator }));
-    return Remote.getData();
+  async createBuilding(o, list) {
+    const r = chk(await sb.from('buildings').insert(toB(o)).select().single());
+    const bid = r.data.id;
+    const ins = await sb.from('apartments').insert(list.map(x => toRow(Object.assign({}, x, { building_id: bid }))));
+    if (ins.error) { await sb.from('buildings').delete().eq('id', bid); chk(ins); }
+    return Object.assign(await Remote.getData(), { newId: bid });
   },
-  async generateApartments(list) {
-    const c = chk(await sb.from('apartments').select('id', { count: 'exact', head: true }));
-    if (c.count > 0) throw new Error('כבר קיימות דירות בבניין');
-    chk(await sb.from('apartments').insert(list.map(toRow)));
-    return Remote.getData();
-  },
+  async saveBuilding(bid, o) { chk(await sb.from('buildings').update(toB(o)).eq('id', bid)); return Remote.getData(); },
+  async deleteBuilding(bid) { chk(await sb.from('buildings').delete().eq('id', bid)); return Remote.getData(); },
   async saveApartment(apt) {
     chk(apt.id ? await sb.from('apartments').update(toRow(apt)).eq('id', apt.id)
                : await sb.from('apartments').insert(toRow(apt)));
     return Remote.getData();
   },
-  async deleteApartment(id) {
-    chk(await sb.from('apartments').delete().eq('id', id));
-    return Remote.getData();
-  }
+  async deleteApartment(aid) { chk(await sb.from('apartments').delete().eq('id', aid)); return Remote.getData(); }
 };
 
 function api(name, ...args) {
@@ -83,28 +102,53 @@ function api(name, ...args) {
   });
 }
 
-// ---------- עזר ----------
+// ===================== עזר =====================
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const floorName = f => Number(f) === 0 ? 'קרקע' : 'קומה ' + f;
 const $ = id => document.getElementById(id);
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2400);
 }
 function fail(e) { toast((e && e.message) || 'שגיאה'); }
 function closeModal() { $('modal').innerHTML = ''; }
 function opts(list, sel) { return list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${v === '' ? '—' : esc(v)}</option>`).join(''); }
-
-// ---------- תצוגה ראשית ----------
-function render() {
-  const b = state.building;
-  $('hdr').innerHTML = `<div><b>${esc(b.name || 'ועד בית')}</b>${b.address ? `<small>${esc(b.address)}</small>` : ''}</div>`
-    + (userEmail ? `<button class="logout" onclick="logout()">יציאה</button>` : '');
-  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה — הנתונים לא נשמרים. אחרי חיבור ל-Supabase הם יישמרו ויהיו משותפים לכל הוועד.</div>' : '';
-  $('app').innerHTML = demo + (state.apartments.length ? buildingView() : wizardView());
+function setTheme(color) {
+  const t = THEMES[color] || THEMES.violet;
+  document.documentElement.style.setProperty('--a', t[0]);
+  document.documentElement.style.setProperty('--b', t[1]);
+}
+function confetti() {
+  const bits = ['🎉', '✨', '🎊', '⭐', '💜', '🏢'];
+  for (let i = 0; i < 36; i++) {
+    const s = document.createElement('span');
+    s.className = 'confetti';
+    s.textContent = bits[i % bits.length];
+    s.style.left = Math.random() * 100 + 'vw';
+    s.style.animationDuration = (1.6 + Math.random() * 1.4) + 's';
+    s.style.animationDelay = (Math.random() * 0.4) + 's';
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 3600);
+  }
 }
 
-// ---------- אשף הקמת בניין ----------
+// ===================== ניתוב ראשי =====================
+function render() {
+  if (!state.buildings.length || mode === 'wizard') {
+    if (!wiz) newWizard();
+    return renderWizard();
+  }
+  renderBuilding();
+}
+
+// ===================== אשף הקמת בניין =====================
+function newWizard() {
+  wiz = { step: 1, name: '', address: '', emoji: '🏢', color: 'violet', elevator: false, ground: false,
+    numbering: 'running', floors: [{ floor: 1, count: 3 }, { floor: 2, count: 3 }, { floor: 3, count: 4 }], pop: null };
+}
+function startNewBuilding() { closeModal(); newWizard(); mode = 'wizard'; render(); }
+function cancelWizard() { wiz = null; mode = 'view'; render(); }
+
 function planApts() {
   const floors = wiz.floors.slice().sort((x, y) => x.floor - y.floor);
   const list = []; let n = 1;
@@ -117,87 +161,177 @@ function planApts() {
   return list;
 }
 
-function wizardView() {
-  const top = wiz.floors.filter(f => f.floor > 0).length;
-  const plan = planApts();
-  const floorsDesc = wiz.floors.slice().sort((x, y) => y.floor - x.floor);
-  return `
-  <div class="card">
-    <h2>פרטי הבניין</h2>
-    <label>שם הבניין</label><input value="${esc(wiz.name)}" oninput="wiz.name=this.value" placeholder="למשל: הרצל 12">
-    <label>כתובת</label><input value="${esc(wiz.address)}" oninput="wiz.address=this.value">
-    <label class="check"><input type="checkbox" ${wiz.elevator ? 'checked' : ''} onchange="wiz.elevator=this.checked"> יש מעלית</label>
-  </div>
-  <div class="card">
-    <h2>קומות ודירות</h2>
-    <div class="row">
-      <div><label>קומות מגורים מעל הקרקע</label>
-        <div class="stepper"><button onclick="setFloors(${top + 1})">+</button><span>${top}</span><button onclick="setFloors(${top - 1})">−</button></div></div>
+function renderWizard() {
+  setTheme(wiz.color);
+  $('hdr').style.display = 'none';
+  const steps = [wzStep1, wzStep2, wzStep3, wzStep4];
+  const canCancel = state.buildings.length > 0;
+  const dots = [1, 2, 3, 4].map(i => `<span class="${i === wiz.step ? 'on' : i < wiz.step ? 'done' : ''}"></span>`).join('');
+  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
+  const enter = wiz.shown !== wiz.step; wiz.shown = wiz.step;
+  $('app').innerHTML = `
+  <div class="wz">
+    ${demo}
+    <div class="wz-top">
+      <button class="icon-btn" onclick="wzBack()" ${wiz.step === 1 ? 'style="visibility:hidden"' : ''} aria-label="חזרה">→</button>
+      <div class="dots">${dots}</div>
+      <button class="icon-btn" onclick="cancelWizard()" ${canCancel ? '' : 'style="visibility:hidden"'} aria-label="ביטול">✕</button>
     </div>
-    <label class="check"><input type="checkbox" ${wiz.ground ? 'checked' : ''} onchange="setGround(this.checked)"> יש דירות בקומת הקרקע</label>
-    <p class="muted">כמה דירות בכל קומה:</p>
-    ${floorsDesc.map(f => `
-      <div class="floor-row"><span>${floorName(f.floor)}</span>
-        <div class="stepper"><button onclick="setCount(${f.floor},1)">+</button><span>${f.count}</span><button onclick="setCount(${f.floor},-1)">−</button></div>
-      </div>`).join('')}
-    <label>מספור הדירות</label>
-    <div class="seg">
-      <button class="${wiz.numbering === 'running' ? 'on' : ''}" onclick="wiz.numbering='running';render()">רץ: 1, 2, 3…</button>
-      <button class="${wiz.numbering === 'floor' ? 'on' : ''}" onclick="wiz.numbering='floor';render()">לפי קומה: 101, 102…</button>
-    </div>
-    <p class="muted">סה״כ ${plan.length} דירות${plan.length ? ` · מספרים: ${plan.map(a => a.number).join(', ')}` : ''}</p>
-    <p class="muted">אפשר לשנות כל מספר אחר כך בכרטיס הדירה.</p>
-    <button class="btn block" onclick="createBuilding()" ${plan.length ? '' : 'disabled'}>צור את הבניין</button>
+    <div class="wz-body ${enter ? 'enter' : ''}">${steps[wiz.step - 1]()}</div>
   </div>`;
+  wiz.pop = null;
 }
 
+function wzStep1() {
+  return `
+    <div class="hero">${wiz.emoji}</div>
+    <h1 class="wz-title">בוא נכיר את הבניין 👋</h1>
+    <p class="wz-sub">איך קוראים לו ואיפה הוא גר?</p>
+    <input class="big-input" id="w_name" value="${esc(wiz.name)}" oninput="wiz.name=this.value" placeholder="למשל: הרצל 12" autocomplete="off">
+    <input class="big-input" value="${esc(wiz.address)}" oninput="wiz.address=this.value" placeholder="כתובת (לא חובה)" autocomplete="off">
+    <p class="pick-label">בחר אימוג׳י לבניין</p>
+    <div class="emoji-row">${EMOJIS.map(e => `<button class="${e === wiz.emoji ? 'on' : ''}" onclick="wiz.emoji='${e}';render()">${e}</button>`).join('')}</div>
+    <p class="pick-label">ובחר צבע</p>
+    <div class="color-row">${Object.keys(THEMES).map(k => `<button class="${k === wiz.color ? 'on' : ''}" style="background:linear-gradient(135deg,${THEMES[k][0]},${THEMES[k][1]})" onclick="wiz.color='${k}';render()" aria-label="${k}"></button>`).join('')}</div>
+    <div class="wz-nav"><button class="cta" onclick="wzNext()">יאללה, ממשיכים ←</button></div>`;
+}
+
+function wzStep2() {
+  const top = wiz.floors.filter(f => f.floor > 0).length;
+  return `
+    <div class="hero">🏗️</div>
+    <h1 class="wz-title">כמה קומות יש?</h1>
+    <p class="wz-sub">רק קומות מגורים, בלי חניון</p>
+    <div class="counter">
+      <button onclick="setFloors(${top + 1})" aria-label="הוסף">+</button>
+      <div class="num">${top}</div>
+      <button onclick="setFloors(${top - 1})" aria-label="הפחת">−</button>
+    </div>
+    <div class="toggle" onclick="setGround(${!wiz.ground})"><span>🌱 יש דירות בקומת הקרקע</span><span class="sw ${wiz.ground ? 'on' : ''}"></span></div>
+    <div class="toggle" onclick="wiz.elevator=${!wiz.elevator};render()"><span>🛗 יש מעלית</span><span class="sw ${wiz.elevator ? 'on' : ''}"></span></div>
+    <div class="wz-nav"><button class="cta" onclick="wzNext()">הבא ←</button></div>`;
+}
+
+function wzStep3() {
+  const total = wiz.floors.reduce((s, f) => s + f.count, 0);
+  const floorsDesc = wiz.floors.slice().sort((x, y) => y.floor - x.floor);
+  const row = f => {
+    const wins = Array.from({ length: f.count }, (_, i) =>
+      `<span class="win ${wiz.pop === f.floor && i === f.count - 1 ? 'pop' : ''}"></span>`).join('');
+    return `
+      <div class="tfloor">
+        <div class="lbl">${floorName(f.floor)}</div>
+        <div class="windows">${wins || '<span class="empty">אין דירות</span>'}${f.floor === 0 ? '<span class="door"></span>' : ''}</div>
+        <div class="mini"><button onclick="setCount(${f.floor},1)">+</button><b>${f.count}</b><button onclick="setCount(${f.floor},-1)">−</button></div>
+      </div>`;
+  };
+  return `
+    <h1 class="wz-title">כמה דירות בכל קומה? 🪟</h1>
+    <p class="wz-sub">כל חלון הוא דירה. הבניין נבנה מול העיניים</p>
+    <div class="tower">
+      <div class="roof"><span>${wiz.emoji}</span></div>
+      ${floorsDesc.map(row).join('')}
+      <div class="lawn"></div>
+    </div>
+    <p class="total">סה״כ <b>${total}</b> דירות</p>
+    <div class="wz-nav"><button class="cta" onclick="wzNext()" ${total ? '' : 'disabled'}>הבא ←</button></div>`;
+}
+
+function wzStep4() {
+  const plan = planApts();
+  const sample = k => {
+    const keep = wiz.numbering; wiz.numbering = k;
+    const s = planApts().slice(0, 5).map(a => a.number).join(' · ');
+    wiz.numbering = keep; return s + (plan.length > 5 ? ' …' : '');
+  };
+  const floors = wiz.floors.filter(f => f.count > 0).length;
+  return `
+    <h1 class="wz-title">איך ממספרים? 🔢</h1>
+    <p class="wz-sub">אפשר לשנות כל מספר אחר כך</p>
+    <button class="choice ${wiz.numbering === 'running' ? 'on' : ''}" onclick="wiz.numbering='running';render()">
+      <b>מספור רץ</b><span class="sample">${sample('running')}</span></button>
+    <button class="choice ${wiz.numbering === 'floor' ? 'on' : ''}" onclick="wiz.numbering='floor';render()">
+      <b>לפי קומה</b><span class="sample">${sample('floor')}</span></button>
+    <div class="recap">
+      <div class="recap-em">${wiz.emoji}</div>
+      <div><b>${esc(wiz.name)}</b>${wiz.address ? `<small>${esc(wiz.address)}</small>` : ''}</div>
+      <div class="recap-stats">
+        <span><b>${floors}</b>קומות</span><span><b>${plan.length}</b>דירות</span><span><b>${wiz.elevator ? '✓' : '✗'}</b>מעלית</span>
+      </div>
+    </div>
+    <div class="wz-nav"><button class="cta" id="w_go" onclick="createBuilding()">בוא נבנה! 🚀</button></div>`;
+}
+
+function wzNext() {
+  if (wiz.step === 1 && !wiz.name.trim()) { toast('צריך לתת לבניין שם 🙂'); $('w_name').focus(); return; }
+  if (wiz.step === 3 && !wiz.floors.some(f => f.count > 0)) return toast('צריך לפחות דירה אחת');
+  wiz.step++; render(); window.scrollTo(0, 0);
+}
+function wzBack() { if (wiz.step > 1) { wiz.step--; render(); } }
+
 function setFloors(n) {
-  if (n < 0 || n > 60) return;
+  if (n < 0 || n > 40) return;
   const keep = {}; wiz.floors.forEach(f => keep[f.floor] = f.count);
   const floors = [];
   if (wiz.ground) floors.push({ floor: 0, count: keep[0] != null ? keep[0] : 2 });
   for (let i = 1; i <= n; i++) floors.push({ floor: i, count: keep[i] != null ? keep[i] : 3 });
   wiz.floors = floors; render();
 }
-function setGround(on) {
-  wiz.ground = on;
-  setFloors(wiz.floors.filter(f => f.floor > 0).length);
-}
+function setGround(on) { wiz.ground = on; setFloors(wiz.floors.filter(f => f.floor > 0).length); }
 function setCount(floor, d) {
   const f = wiz.floors.find(x => x.floor === floor);
-  f.count = Math.max(0, Math.min(20, f.count + d)); render();
+  const next = Math.max(0, Math.min(12, f.count + d));
+  if (next === f.count) return;
+  f.count = next; wiz.pop = d > 0 ? floor : null; render();
 }
 function createBuilding() {
-  if (!wiz.name.trim()) return toast('נא למלא שם בניין');
-  api('saveBuilding', { name: wiz.name.trim(), address: wiz.address.trim(), elevator: wiz.elevator })
-    .then(() => api('generateApartments', planApts()))
-    .then(d => { state = d; render(); toast('הבניין נוצר'); })
-    .catch(fail);
+  const btn = $('w_go'); btn.disabled = true; btn.textContent = 'בונים… 🧱';
+  const o = { name: wiz.name.trim(), address: wiz.address.trim(), elevator: wiz.elevator, emoji: wiz.emoji, color: wiz.color };
+  api('createBuilding', o, planApts())
+    .then(d => {
+      state = d; currentId = d.newId; store('set', 'vaad.building', currentId);
+      wiz = null; mode = 'view'; render(); confetti(); toast('הבניין נבנה! 🎉');
+    })
+    .catch(e => { btn.disabled = false; btn.textContent = 'בוא נבנה! 🚀'; fail(e); });
 }
 
-// ---------- תצוגת הבניין ----------
-function buildingView() {
-  const b = state.building;
+// ===================== תצוגת בניין =====================
+function renderHeader(b) {
+  $('hdr').style.display = '';
+  $('hdr').innerHTML = `
+    <button class="bswitch" onclick="openSwitcher()">
+      <span class="em">${b.emoji}</span>
+      <span class="bt"><b>${esc(b.name)}</b>${b.address ? `<small>${esc(b.address)}</small>` : ''}</span>
+      <span class="caret">▾</span>
+    </button>
+    ${userEmail ? '<button class="logout" onclick="logout()">יציאה</button>' : ''}`;
+}
+
+function renderBuilding() {
+  const b = current();
+  currentId = b.id;
+  setTheme(b.color);
+  renderHeader(b);
+  const apts = aptsOf(b.id);
   const byFloor = {};
-  state.apartments.forEach(a => (byFloor[a.floor] = byFloor[a.floor] || []).push(a));
+  apts.forEach(a => (byFloor[a.floor] = byFloor[a.floor] || []).push(a));
   const floors = Object.keys(byFloor).map(Number).sort((x, y) => y - x);
   const numSort = (x, y) => (parseFloat(x.number) - parseFloat(y.number)) || String(x.number).localeCompare(String(y.number));
-  return `
-  <div class="card">
-    <div class="head-row"><h2>${esc(b.name || 'הבניין')}</h2><button class="btn2" onclick="editBuilding()">עריכה</button></div>
-    <div class="summary">
-      <div><b>${state.apartments.length}</b>דירות</div>
-      <div><b>${floors.length}</b>קומות</div>
-      <div><b>${b.elevator ? 'יש' : 'אין'}</b>מעלית</div>
-    </div>
+  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
+  $('app').innerHTML = `${demo}
+  <div class="stats">
+    <div><b>${apts.length}</b><span>דירות</span></div>
+    <div><b>${floors.length}</b><span>קומות</span></div>
+    <div><b>${b.elevator ? 'יש' : 'אין'}</b><span>מעלית</span></div>
   </div>
   <div class="card">
-    <div class="head-row"><h2>הדירות</h2><button class="btn2" onclick="openApt()">+ דירה</button></div>
-    <p class="muted">לחץ על דירה כדי לערוך את הפרטים שלה.</p>
-    ${floors.map(f => `
+    <div class="head-row"><h2>הדירות</h2>
+      <div class="head-actions"><button class="btn2" onclick="editBuilding()">⚙️ הגדרות</button><button class="btn2" onclick="openApt()">+ דירה</button></div></div>
+    <p class="muted">לחץ על דירה כדי לערוך אותה</p>
+    ${floors.length ? floors.map(f => `
       <div class="floor"><div class="floor-label">${floorName(f)}</div>
         <div class="apts">${byFloor[f].sort(numSort).map(aptCell).join('')}</div>
-      </div>`).join('')}
+      </div>`).join('') : '<p class="muted">עדיין אין דירות. הוסף דירה ראשונה.</p>'}
   </div>`;
 }
 
@@ -208,12 +342,30 @@ function aptCell(a) {
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
 }
 
-// ---------- עריכת דירה ----------
+// ===================== החלפת בניין =====================
+function openSwitcher() {
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>הבניינים שלי</h2>
+    ${state.buildings.map(b => `
+      <button class="brow ${b.id === currentId ? 'on' : ''}" onclick="pickBuilding('${esc(b.id)}')">
+        <span class="em" style="background:linear-gradient(135deg,${(THEMES[b.color] || THEMES.violet)[0]},${(THEMES[b.color] || THEMES.violet)[1]})">${b.emoji}</span>
+        <span class="bt"><b>${esc(b.name)}</b><small>${aptsOf(b.id).length} דירות${b.address ? ' · ' + esc(b.address) : ''}</small></span>
+        ${b.id === currentId ? '<span class="tick">✓</span>' : ''}
+      </button>`).join('')}
+    <button class="brow add" onclick="startNewBuilding()"><span class="em">＋</span><span class="bt"><b>בניין חדש</b></span></button>
+  </div></div>`;
+}
+function pickBuilding(id) { currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
+
+// ===================== עריכת דירה =====================
 function openApt(id) {
   const a = state.apartments.find(x => x.id === id) ||
     { id: '', number: '', floor: '', direction: '', type: 'רגילה', rooms: '', parking: '', storage: '', notes: '' };
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
     <h2>${a.id ? 'דירה ' + esc(a.number) : 'דירה חדשה'}</h2>
     <div class="row">
       <div><label>מספר דירה</label><input id="f_number" value="${esc(a.number)}" inputmode="numeric"></div>
@@ -239,7 +391,7 @@ function openApt(id) {
 
 function saveApt(id) {
   const apt = {
-    id: id, number: $('f_number').value.trim(), floor: $('f_floor').value,
+    id: id, building_id: currentId, number: $('f_number').value.trim(), floor: $('f_floor').value,
     direction: $('f_direction').value, type: $('f_type').value, rooms: $('f_rooms').value,
     parking: $('f_parking').value.trim(), storage: $('f_storage').value.trim(), notes: $('f_notes').value.trim()
   };
@@ -247,7 +399,7 @@ function saveApt(id) {
   if (apt.floor === '' || isNaN(Number(apt.floor))) return toast('חסרה קומה');
   apt.floor = Number(apt.floor);
   apt.rooms = apt.rooms === '' ? '' : Number(apt.rooms);
-  api('saveApartment', apt).then(d => { state = d; closeModal(); render(); toast('נשמר'); }).catch(fail);
+  api('saveApartment', apt).then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
 }
 
 function delApt(id) {
@@ -256,37 +408,62 @@ function delApt(id) {
   api('deleteApartment', id).then(d => { state = d; closeModal(); render(); toast('נמחק'); }).catch(fail);
 }
 
-// ---------- עריכת פרטי בניין ----------
+// ===================== הגדרות בניין =====================
+let edit = null;
 function editBuilding() {
-  const b = state.building;
+  const b = current();
+  edit = { name: b.name, address: b.address, elevator: b.elevator, emoji: b.emoji, color: b.color };
+  renderEdit();
+}
+function renderEdit() {
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
-    <h2>פרטי הבניין</h2>
-    <label>שם הבניין</label><input id="b_name" value="${esc(b.name)}">
-    <label>כתובת</label><input id="b_address" value="${esc(b.address)}">
-    <label class="check"><input id="b_elevator" type="checkbox" ${b.elevator ? 'checked' : ''}> יש מעלית</label>
+    <div class="grip"></div>
+    <h2>הגדרות בניין</h2>
+    <label>שם הבניין</label><input value="${esc(edit.name)}" oninput="edit.name=this.value">
+    <label>כתובת</label><input value="${esc(edit.address)}" oninput="edit.address=this.value">
+    <label>אימוג׳י</label>
+    <div class="emoji-row small">${EMOJIS.map(e => `<button class="${e === edit.emoji ? 'on' : ''}" onclick="edit.emoji='${e}';renderEdit()">${e}</button>`).join('')}</div>
+    <label>צבע</label>
+    <div class="color-row small">${Object.keys(THEMES).map(k => `<button class="${k === edit.color ? 'on' : ''}" style="background:linear-gradient(135deg,${THEMES[k][0]},${THEMES[k][1]})" onclick="edit.color='${k}';renderEdit()"></button>`).join('')}</div>
+    <div class="toggle" onclick="edit.elevator=${!edit.elevator};renderEdit()"><span>🛗 יש מעלית</span><span class="sw ${edit.elevator ? 'on' : ''}"></span></div>
     <div class="actions">
       <button class="btn" onclick="saveB()">שמירה</button>
       <button class="btn2" onclick="closeModal()">ביטול</button>
     </div>
+    <button class="link-danger" onclick="delBuilding()">מחיקת הבניין</button>
   </div></div>`;
 }
 function saveB() {
-  const o = { name: $('b_name').value.trim(), address: $('b_address').value.trim(), elevator: $('b_elevator').checked };
-  if (!o.name) return toast('נא למלא שם בניין');
-  api('saveBuilding', o).then(d => { state = d; closeModal(); render(); toast('נשמר'); }).catch(fail);
+  if (!edit.name.trim()) return toast('נא למלא שם בניין');
+  api('saveBuilding', currentId, Object.assign({}, edit, { name: edit.name.trim(), address: (edit.address || '').trim() }))
+    .then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
+}
+function delBuilding() {
+  const b = current();
+  const typed = prompt('מחיקת הבניין תמחק גם את כל ' + aptsOf(b.id).length + ' הדירות שלו.\nכדי לאשר, הקלד את שם הבניין:');
+  if (typed == null) return;
+  if (typed.trim() !== b.name) return toast('השם לא תואם, לא נמחק');
+  api('deleteBuilding', b.id).then(d => {
+    state = d; currentId = state.buildings[0] ? state.buildings[0].id : null;
+    closeModal(); wiz = null; render(); toast('הבניין נמחק');
+  }).catch(fail);
 }
 
-// ---------- כניסה ----------
+// ===================== כניסה =====================
 function loginView(msg) {
-  $('hdr').innerHTML = '<b>ועד בית</b>';
+  setTheme('violet');
+  $('hdr').style.display = 'none';
   $('app').innerHTML = `
-  <div class="card">
-    <h2>כניסה</h2>
-    <p class="muted">הכנס את כתובת האימייל שלך, ונשלח אליך קישור כניסה.</p>
-    <label>אימייל</label><input id="l_email" type="email" inputmode="email" autocomplete="email" dir="ltr">
-    <button class="btn block" id="l_btn" onclick="sendLink()">שלח קישור כניסה</button>
-    ${msg ? `<p class="muted">${msg}</p>` : ''}
+  <div class="wz">
+    <div class="wz-body">
+      <div class="hero">🏢</div>
+      <h1 class="wz-title">ועד בית</h1>
+      <p class="wz-sub">הכנס אימייל ונשלח לך קישור כניסה</p>
+      <input class="big-input" id="l_email" type="email" inputmode="email" autocomplete="email" dir="ltr" placeholder="name@gmail.com">
+      ${msg ? `<p class="wz-sub">${msg}</p>` : ''}
+      <div class="wz-nav"><button class="cta" id="l_btn" onclick="sendLink()">שלח קישור כניסה ✉️</button></div>
+    </div>
   </div>`;
 }
 async function sendLink() {
@@ -295,11 +472,14 @@ async function sendLink() {
   $('l_btn').disabled = true;
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
   if (error) { $('l_btn').disabled = false; return toast(error.message); }
-  loginView('נשלח קישור ל-' + esc(email) + '. פתח אותו מהמייל באותו מכשיר.');
+  loginView('נשלח קישור ל-' + esc(email) + ' 📬<br>פתח אותו מהמייל באותו מכשיר.');
 }
 async function logout() { await sb.auth.signOut(); userEmail = ''; loginView(); }
 
-function showError(e) { $('app').innerHTML = '<div class="card">שגיאה: ' + esc((e && e.message) || e) + '</div>'; }
+function showError(e) {
+  $('hdr').style.display = 'none';
+  $('app').innerHTML = '<div class="card" style="margin-top:20px">שגיאה: ' + esc((e && e.message) || e) + '</div>';
+}
 
 async function start() {
   try {
@@ -310,8 +490,10 @@ async function start() {
       const m = await sb.rpc('is_member');
       if (m.error) throw m.error;
       if (!m.data) {
-        $('hdr').innerHTML = '<b>ועד בית</b><button class="logout" onclick="logout()">יציאה</button>';
-        $('app').innerHTML = `<div class="card"><h2>אין הרשאה</h2><p class="muted">המשתמש ${esc(userEmail)} עדיין לא הוגדר כחבר ועד. בקש ממנהל המערכת להוסיף אותך.</p></div>`;
+        $('hdr').style.display = 'none';
+        $('app').innerHTML = `<div class="wz"><div class="hero">🔒</div><h1 class="wz-title">אין הרשאה</h1>
+          <p class="wz-sub">המשתמש ${esc(userEmail)} עדיין לא הוגדר כחבר ועד. בקש ממנהל המערכת להוסיף אותך.</p>
+          <div class="wz-nav"><button class="cta" onclick="logout()">יציאה</button></div></div>`;
         return;
       }
     }
