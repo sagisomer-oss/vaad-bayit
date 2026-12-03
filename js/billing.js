@@ -191,7 +191,7 @@ function duesCard(a, b) {
     <div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">${nis(l.monthly)} לחודש ✏️</button>` : `<span class="muted">${nis(l.monthly)} לחודש</span>`}</div>
     <div class="bal-row">${big}
       <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
-    <button class="plan-line" ${canPay() ? `onclick="openSetRate('${esc(a.id)}')"` : ''}>💳 ${a.preferred_method ? planText({ method: a.preferred_method, frequency: l.freq, standing: isStanding(a), so_day: a.so_day, so_end: a.so_end }) : FREQ[l.freq].l + ' · אמצעי תשלום לא הוגדר'}</button>
+    ${planBox(a, l)}
     <div class="mstrip">${strip.map(m => `<div class="mcell m-${m.st} ${m.k === l.cur ? 'now' : ''}"><span>${monthShort(m.k)}</span></div>`).join('')}</div>
     <div class="res-actions">
       ${canPay() ? `<button class="btn" onclick="openPayment('${esc(a.id)}')">+ רשום תשלום</button>` : ''}
@@ -209,6 +209,31 @@ function payRow(p) {
       ${p.notes ? `<small>📝 ${esc(p.notes)}</small>` : ''}
       ${p.voided_at ? `<small class="red">בוטל ${fmtDate(p.voided_at)}${p.void_reason ? ': ' + esc(p.void_reason) : ''}</small>` : ''}
     </div></div>`;
+}
+
+// ---------- הסדר התשלום של הדירה (תצוגה ברורה לגזבר) ----------
+function planBox(a, l) {
+  const so = isStanding(a);
+  const m = a.preferred_method === 'standing' ? 'bank' : a.preferred_method;
+  let endTxt = '—', endCls = '';
+  if (so) {
+    if (a.so_end) {
+      const end = String(a.so_end).slice(0, 10), d = daysBetween(today(), end);
+      endTxt = monthLong(end.slice(0, 7));
+      if (d < 0) { endTxt += ' · פג תוקף'; endCls = 'bad'; } else if (d <= 31) { endTxt += ' · בקרוב'; endCls = 'warn'; }
+    } else endTxt = 'ללא תאריך סיום';
+  }
+  const cell = (label, value, cls = '') => `<div class="pb-cell ${cls}"><span>${label}</span><b>${value}</b></div>`;
+  return `<div class="plan-box">
+    <div class="pb-head"><span>💳 הסדר תשלום</span>${canPay() ? `<button onclick="openSetRate('${esc(a.id)}')">עריכה</button>` : ''}</div>
+    <div class="pb-grid">
+      ${cell('אמצעי תשלום', m ? esc(METHODS[m] || m) : 'לא הוגדר', m ? '' : 'muted')}
+      ${cell('תדירות', esc(FREQ[l.freq].l))}
+      ${cell('הוראת קבע', so ? '✓ כן' : 'לא', so ? 'good' : '')}
+      ${so ? cell('יום ירידה', a.so_day ? 'ה-' + esc(a.so_day) + ' בחודש' : 'לא הוגדר', a.so_day ? '' : 'muted') : ''}
+      ${so ? cell('בתוקף עד', endTxt, endCls) : ''}
+    </div>
+  </div>`;
 }
 
 // ---------- רישום תשלום ----------
