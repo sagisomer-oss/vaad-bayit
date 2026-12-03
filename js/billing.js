@@ -245,7 +245,7 @@ function openPayment(aptId, prefill) {
   payCtx = Object.assign({ reportId: null }, prefill || {});
   const methods = (b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank']);
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>💰 ${payCtx.reportId ? 'אישור תשלום שדווח' : 'רישום תשלום'}</h2>
     <label>דירה</label>
@@ -263,7 +263,7 @@ function openPayment(aptId, prefill) {
     <div class="pay-preview" id="p_preview"></div>
     <div class="actions">
       <button class="btn" id="p_save" onclick="savePayment()">אישור ורישום ✓</button>
-      <button class="btn2" onclick="closeModal()">ביטול</button>
+      <button class="btn2" onclick="cancelModal()">ביטול</button>
     </div>
   </div></div>`;
   payDefaults(false);
@@ -318,7 +318,7 @@ function openReports(aptId) {
   const list = (aptId ? reportsOf(aptId) : reportsInBuilding(currentId)).map(r => ({ r, a: state.apartments.find(x => x.id === r.apartment_id) }));
   if (!list.length) { closeModal(); return toast('אין דיווחים ממתינים'); }
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>💸 דיווחי "שילמתי" (${list.length})</h2>
     <p class="muted">בדוק בבנק שהכסף נכנס. באישור תזין את תאריך הקבלה והאסמכתא, והתשלום יירשם.</p>
@@ -364,7 +364,7 @@ function openSetRate(aptId) {
   const m0 = methods.includes(pm) ? pm : (methods.length === 1 ? methods[0] : '');
   const so0 = isStanding(a);
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>הגדרות תשלום · דירה ${esc(a.number)}</h2>
     <div class="toggle" onclick="const s=this.querySelector('.sw');s.classList.toggle('on');$('r_body').style.display=s.classList.contains('on')?'none':'';$('r_exempt_box').style.display=s.classList.contains('on')?'':'none'">
@@ -394,7 +394,7 @@ function openSetRate(aptId) {
     </div>
     </div>
     </div>
-    <div class="actions"><button class="btn" onclick="saveRate('${esc(aptId)}')">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
+    <div class="actions"><button class="btn" onclick="saveRate('${esc(aptId)}')">שמירה</button><button class="btn2" onclick="cancelModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveRate(aptId) {
@@ -460,7 +460,7 @@ function bellButton(b) {
 function openAlerts() {
   const list = computeAlerts(current());
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>🔔 התראות</h2>
     ${list.length ? list.map(x => `<button class="alert-row sev${x.sev}" onclick="goApt('${esc(x.apt)}')"><span>${x.icon}</span><div>${esc(x.text)}</div><span class="chev">‹</span></button>`).join('')
@@ -480,7 +480,7 @@ function openDuesTemplate() {
   const special = Object.keys(byType).filter(t => t !== 'רגילה');
   const anyRate = apts.some(a => hasRate(a.id));
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>🏷️ תבנית תעריפים</h2>
     <p class="muted">קבע סכום חודשי לפי מספר חדרים. לסוגי דירות מיוחדים אפשר לקבוע סכום שגובר על מספר החדרים. השאר ריק כדי לא לשנות.</p>
@@ -492,7 +492,7 @@ function openDuesTemplate() {
       <input class="t-in" data-kind="type" data-key="${esc(t)}" type="number" inputmode="decimal" min="0" step="0.01" placeholder="₪" value=""></div>`).join('')}` : ''}
     <div class="row"><div><label>החל מחודש</label><input id="t_from" type="month" value="${anyRate ? curMonth() : b.billing_start.slice(0, 7)}"></div></div>
     <p class="muted">טיפ: לתעריף שונה לדירות בודדות, השתמש בעריכה מרובה במסך הדירות או בעמוד הדירה.</p>
-    <div class="actions"><button class="btn" onclick="applyTemplate()">החלה ✓</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
+    <div class="actions"><button class="btn" onclick="applyTemplate()">החלה ✓</button><button class="btn2" onclick="cancelModal()">ביטול</button></div>
   </div></div>`;
 }
 function applyTemplate() {
@@ -516,7 +516,7 @@ function openBillingSettings() {
   const b = current();
   const sel = new Set(b.payment_methods && b.payment_methods.length ? b.payment_methods : ['bank']);
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>⚙️ הגדרות גבייה · ${esc(b.name)}</h2>
     <label>מתחילים לגבות מ</label><input id="g_start" type="month" value="${b.billing_start.slice(0, 7)}">
@@ -538,7 +538,7 @@ function openBillingSettings() {
     <label>הערה נוספת לדיירים (לא חובה)</label>
     <textarea id="g_info" placeholder="למשל: נא לציין מספר דירה בהעברה">${esc(b.payment_info || '')}</textarea>
     <p class="muted">הפרטים יופיעו בתזכורות ובדף "שילמתי" של הדייר.</p>
-    <div class="actions"><button class="btn" onclick="saveBilling()">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
+    <div class="actions"><button class="btn" onclick="saveBilling()">שמירה</button><button class="btn2" onclick="cancelModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveBilling() {
@@ -564,7 +564,7 @@ function openReminder(aptId) {
   const msg = c => `שלום ${c.name.split(' ')[0]} 👋\nתזכורת ידידותית מוועד הבית ${b.name}: לדירה ${a.number} יש יתרה לתשלום של ${nis(-l.balance)} עבור דמי ועד.` +
     (bank ? `\n\nפרטי תשלום:\n${bank}` : '') + `\n\nאחרי התשלום, נשמח שתאשרו כאן בלחיצה:\n${link}\n\nתודה! 🙏`;
   $('modal').innerHTML = `
-  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>📣 תזכורת לדירה ${esc(a.number)}</h2>
     <p class="muted">יתרה לתשלום: <b>${nis(-l.balance)}</b>. בחר למי לשלוח, ונפתח וואטסאפ עם הודעה מוכנה. ההודעה לא נשלחת עד שתלחץ שליחה בוואטסאפ.</p>

@@ -1,5 +1,5 @@
 // גרסת האפליקציה. כשהיא משתנה ב-version.json, האפליקציה מתעדכנת לבד.
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 
 (async function checkUpdate() {
   try {
@@ -13,4 +13,5 @@ const APP_VERSION = '16';
   } catch (e) { /* בלי רשת או מצב קובץ מקומי: ממשיכים כרגיל */ }
 })();
 
+watchModal();
 start();
