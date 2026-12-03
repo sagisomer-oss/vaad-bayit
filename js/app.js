@@ -15,9 +15,10 @@ const IS_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey && !/YOUR_/.test(CFG.su
 const sb = IS_DEMO ? null : window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 
 let userEmail = '';
-let state = { buildings: [], apartments: [] };
+let state = { buildings: [], apartments: [], contacts: [], submissions: [] };
 let currentId = store('get', 'vaad.building');
 let mode = 'view'; // view | wizard
+let page = { name: 'building' }; // building | apt
 let wiz = null;
 let selMode = false;
 let sel = new Set();
@@ -27,29 +28,82 @@ function store(op, k, v) {
 }
 const current = () => state.buildings.find(b => b.id === currentId) || state.buildings[0];
 const aptsOf = id => state.apartments.filter(a => a.building_id === id);
+const contactsOf = aid => state.contacts.filter(c => c.apartment_id === aid);
+const pendingOf = aid => state.submissions.filter(s => s.apartment_id === aid && s.status === 'pending');
+const pendingInBuilding = bid => { const ids = new Set(aptsOf(bid).map(a => a.id)); return state.submissions.filter(s => s.status === 'pending' && ids.has(s.apartment_id)); };
+const today = () => new Date().toISOString().slice(0, 10);
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(36).slice(2) + Date.now().toString(36));
 
 // ===================== נתונים: מצב תצוגה =====================
 const Mock = (() => {
-  let B = [], A = [], n = 0;
+  let B = [], A = [], C = [], S = [], n = 0;
   const id = () => 'm' + (++n);
-  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A }));
+  const copy = () => JSON.parse(JSON.stringify({ buildings: B, apartments: A, contacts: C, submissions: S }));
   const dup = apt => A.some(x => x.building_id === apt.building_id && String(x.number) === String(apt.number).trim() && x.id !== apt.id);
+  const blankApt = { family_name: '', is_rented: false, payer: 'owner' };
+  const infoApt = a => ({ number: a.number, floor: a.floor, needs_parking: !a.parking, needs_storage: !a.storage });
   return {
     getData: () => copy(),
     createBuilding: (o, list) => {
-      const b = Object.assign({ id: id() }, o); B.push(b);
-      list.forEach(x => A.push(Object.assign({}, x, { id: id(), building_id: b.id })));
+      const b = Object.assign({ id: id(), invite_token: uuid() }, o); B.push(b);
+      list.forEach(x => A.push(Object.assign({}, blankApt, x, { id: id(), building_id: b.id, invite_token: uuid() })));
       return Object.assign(copy(), { newId: b.id });
     },
     saveBuilding: (bid, o) => { B = B.map(b => b.id === bid ? Object.assign({}, b, o) : b); return copy(); },
     deleteBuilding: bid => { B = B.filter(b => b.id !== bid); A = A.filter(a => a.building_id !== bid); return copy(); },
     saveApartment: apt => {
       if (dup(apt)) throw new Error('כבר קיימת דירה מספר ' + apt.number);
-      if (apt.id) A = A.map(x => x.id === apt.id ? apt : x); else A.push(Object.assign({}, apt, { id: id() }));
+      if (apt.id) A = A.map(x => x.id === apt.id ? Object.assign({}, x, apt) : x);
+      else A.push(Object.assign({}, blankApt, apt, { id: id(), invite_token: uuid() }));
       return copy();
     },
-    deleteApartment: aid => { A = A.filter(x => x.id !== aid); return copy(); },
-    bulkUpdate: (ids, patch) => { A = A.map(x => ids.includes(x.id) ? Object.assign({}, x, patch) : x); return copy(); }
+    deleteApartment: aid => { A = A.filter(x => x.id !== aid); C = C.filter(c => c.apartment_id !== aid); return copy(); },
+    bulkUpdate: (ids, patch) => { A = A.map(x => ids.includes(x.id) ? Object.assign({}, x, patch) : x); return copy(); },
+    saveContact: c => {
+      if (c.is_primary) C = C.map(x => x.apartment_id === c.apartment_id ? Object.assign({}, x, { is_primary: false }) : x);
+      if (c.id) C = C.map(x => x.id === c.id ? Object.assign({}, x, c) : x);
+      else C.push(Object.assign({ active: true, left_at: null }, c, { id: id() }));
+      return copy();
+    },
+    contactLeft: cid => { C = C.map(x => x.id === cid ? Object.assign({}, x, { active: false, is_primary: false, left_at: today() }) : x); return copy(); },
+    deleteContact: cid => { C = C.filter(x => x.id !== cid); return copy(); },
+    newToken: (kind, rid) => {
+      if (kind === 'building') B = B.map(b => b.id === rid ? Object.assign({}, b, { invite_token: uuid() }) : b);
+      else A = A.map(a => a.id === rid ? Object.assign({}, a, { invite_token: uuid() }) : a);
+      return copy();
+    },
+    inviteInfo: tok => {
+      const a = A.find(x => x.invite_token === tok);
+      if (a) { const b = B.find(x => x.id === a.building_id); return { mode: 'apartment', building: b, apartments: [infoApt(a)] }; }
+      const b = B.find(x => x.invite_token === tok);
+      if (b) return { mode: 'building', building: b, apartments: A.filter(x => x.building_id === b.id).map(infoApt) };
+      // מצב תצוגה בדף חדש: בניין לדוגמה
+      return { mode: 'building', building: { name: 'בניין לדוגמה', emoji: '🌻', color: 'violet' },
+        apartments: [1, 2, 3, 4, 5, 6].map(k => ({ number: String(k), floor: Math.ceil(k / 2), needs_parking: k % 2 === 1, needs_storage: true })) };
+    },
+    submitInvite: (tok, number, payload) => {
+      let a = A.find(x => x.invite_token === tok);
+      if (!a) { const b = B.find(x => x.invite_token === tok); if (b) a = A.find(x => x.building_id === b.id && x.number === number); }
+      if (a) S.push({ id: id(), apartment_id: a.id, payload, status: 'pending', created_at: new Date().toISOString() });
+      return true;
+    },
+    approveSubmission: (sid, replace) => {
+      const s = S.find(x => x.id === sid); const p = s.payload;
+      A = A.map(a => a.id !== s.apartment_id ? a : Object.assign({}, a, {
+        family_name: p.family_name || a.family_name, is_rented: p.is_rented != null ? p.is_rented : a.is_rented,
+        payer: p.payer || a.payer, parking: a.parking || p.parking || '', storage: a.storage || p.storage || '' }));
+      if (replace) C = C.map(c => c.apartment_id === s.apartment_id && c.active ? Object.assign({}, c, { active: false, is_primary: false, left_at: today() }) : c);
+      let hasPrimary = C.some(c => c.apartment_id === s.apartment_id && c.active && c.is_primary);
+      (p.contacts || []).forEach(c => {
+        const digits = x => String(x || '').replace(/\D/g, '');
+        const ex = C.find(x => x.apartment_id === s.apartment_id && x.active && c.phone && digits(x.phone) === digits(c.phone));
+        if (ex) Object.assign(ex, { name: c.name, email: c.email || ex.email, role: c.role || ex.role });
+        else { C.push({ id: id(), apartment_id: s.apartment_id, name: c.name, phone: c.phone, email: c.email || '', role: c.role, is_primary: !hasPrimary, active: true, left_at: null }); hasPrimary = true; }
+      });
+      s.status = 'approved';
+      return copy();
+    },
+    rejectSubmission: sid => { S.find(x => x.id === sid).status = 'rejected'; return copy(); }
   };
 })();
 
@@ -62,24 +116,30 @@ function chk(r) {
   return r;
 }
 const toB = o => ({ name: o.name, address: o.address || null, elevator: !!o.elevator, emoji: o.emoji || '🏢', color: o.color || 'violet' });
-const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet' });
+const fromB = r => ({ id: r.id, name: r.name, address: r.address || '', elevator: !!r.elevator, emoji: r.emoji || '🏢', color: r.color || 'violet', invite_token: r.invite_token });
 const toRow = a => ({
   building_id: a.building_id, number: String(a.number).trim(), floor: Number(a.floor), direction: a.direction || null,
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
-  parking: a.parking || null, storage: a.storage || null, notes: a.notes || null
+  parking: a.parking || null, storage: a.storage || null, notes: a.notes || null,
+  family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner'
 });
 const fromRow = r => ({
   id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
-  rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || ''
+  rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || '',
+  family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token
 });
+const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phone: r.phone || '', email: r.email || '', role: r.role,
+  is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
 const Remote = {
   async getData() {
-    const [b, a] = await Promise.all([
+    const [b, a, c, s] = await Promise.all([
       sb.from('buildings').select('*').order('created_at'),
-      sb.from('apartments').select('*')
+      sb.from('apartments').select('*'),
+      sb.from('contacts').select('*').order('created_at'),
+      sb.from('submissions').select('*').eq('status', 'pending').order('created_at')
     ]);
-    chk(b); chk(a);
-    return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow) };
+    chk(b); chk(a); chk(c); chk(s);
+    return { buildings: b.data.map(fromB), apartments: a.data.map(fromRow), contacts: c.data.map(fromC), submissions: s.data };
   },
   async createBuilding(o, list) {
     const r = chk(await sb.from('buildings').insert(toB(o)).select().single());
@@ -102,6 +162,27 @@ const Remote = {
     if ('type' in patch) row.type = patch.type;
     if ('rooms' in patch) row.rooms = patch.rooms === '' ? null : Number(patch.rooms);
     chk(await sb.from('apartments').update(row).in('id', ids));
+    return Remote.getData();
+  },
+  async saveContact(c) {
+    const row = { apartment_id: c.apartment_id, name: c.name, phone: c.phone || null, email: c.email || null, role: c.role, is_primary: !!c.is_primary };
+    if (c.is_primary) chk(await sb.from('contacts').update({ is_primary: false }).eq('apartment_id', c.apartment_id));
+    chk(c.id ? await sb.from('contacts').update(row).eq('id', c.id) : await sb.from('contacts').insert(row));
+    return Remote.getData();
+  },
+  async contactLeft(cid) { chk(await sb.from('contacts').update({ active: false, is_primary: false, left_at: today() }).eq('id', cid)); return Remote.getData(); },
+  async deleteContact(cid) { chk(await sb.from('contacts').delete().eq('id', cid)); return Remote.getData(); },
+  async newToken(kind, rid) {
+    chk(await sb.from(kind === 'building' ? 'buildings' : 'apartments').update({ invite_token: uuid() }).eq('id', rid));
+    return Remote.getData();
+  },
+  async inviteInfo(tok) { return chk(await sb.rpc('invite_info', { p_token: tok })).data; },
+  async submitInvite(tok, number, payload) {
+    return chk(await sb.rpc('submit_invite', { p_token: tok, p_number: number, p_payload: payload })).data;
+  },
+  async approveSubmission(sid, replace) { chk(await sb.rpc('approve_submission', { p_id: sid, p_replace: !!replace })); return Remote.getData(); },
+  async rejectSubmission(sid) {
+    chk(await sb.from('submissions').update({ status: 'rejected', reviewed_at: new Date().toISOString(), reviewed_by: userEmail }).eq('id', sid));
     return Remote.getData();
   }
 };
@@ -149,6 +230,7 @@ function render() {
     if (!wiz) newWizard();
     return renderWizard();
   }
+  if (page.name === 'apt') return renderAptPage();
   renderBuilding();
 }
 
@@ -346,12 +428,13 @@ function renderBuilding() {
     <div><b>${floors.length}</b><span>קומות</span></div>
     <div><b>${b.elevator ? 'יש' : 'אין'}</b><span>מעלית</span></div>
   </div>
+  ${selMode ? '' : residentsCard(b, apts)}
   <div class="card">
     <div class="head-row"><h2>הדירות</h2>
       <div class="head-actions">
         ${selMode ? '' : '<button class="btn2" onclick="editBuilding()">⚙️</button><button class="btn2" onclick="enterSel()">☑️ עריכה מרובה</button><button class="btn2" onclick="openApt()">+ דירה</button>'}
       </div></div>
-    <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לערוך אותה'}</p>
+    <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לפתוח אותה'}</p>
     ${posChips}
     ${floors.length ? floors.map(f => `
       <div class="floor"><div class="floor-label ${selMode ? 'tappable' : ''}" ${selMode ? `onclick="toggleFloor(${f})"` : ''}>${floorName(f)}</div>
@@ -364,12 +447,29 @@ function renderBuilding() {
 }
 
 function aptCell(a) {
-  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).map(esc).join('<br>');
+  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).map(esc).join(' · ');
   const on = selMode && sel.has(a.id);
-  return `<div class="apt ${on ? 'sel' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `openApt('${esc(a.id)}')`}">
-    ${on ? '<span class="check">✓</span>' : ''}<b>${esc(a.number)}</b>
+  const hasContacts = contactsOf(a.id).some(c => c.active);
+  const pend = pendingOf(a.id).length;
+  return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
+    ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
+    <div class="fam">${a.family_name ? esc(a.family_name) : '&nbsp;'}</div>
     <div class="meta">${meta || '&nbsp;'}</div>
     ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
+}
+
+function residentsCard(b, apts) {
+  const withC = apts.filter(a => contactsOf(a.id).some(c => c.active)).length;
+  const pend = pendingInBuilding(b.id).length;
+  const pct = apts.length ? Math.round(withC / apts.length * 100) : 0;
+  return `<div class="card residents">
+    <div class="head-row"><h2>👥 דיירים</h2><span class="muted">${withC} מתוך ${apts.length} דירות עם פרטי קשר</span></div>
+    <div class="progress"><span style="width:${pct}%"></span></div>
+    <div class="res-actions">
+      <button class="btn2" onclick="shareBuilding()">🔗 קישור לבניין</button>
+      <button class="${pend ? 'btn' : 'btn2'}" onclick="openInbox()">📥 ממתינים${pend ? ` <span class="badge">${pend}</span>` : ''}</button>
+    </div>
+  </div>`;
 }
 
 // ===================== עריכה מרובה =====================
@@ -432,16 +532,22 @@ function openSwitcher() {
     <button class="brow add" onclick="startNewBuilding()"><span class="em">＋</span><span class="bt"><b>בניין חדש</b></span></button>
   </div></div>`;
 }
-function pickBuilding(id) { selMode = false; sel = new Set(); currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
+function pickBuilding(id) { page = { name: 'building' }; selMode = false; sel = new Set(); currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
 
 // ===================== עריכת דירה =====================
 function openApt(id) {
   const a = state.apartments.find(x => x.id === id) ||
-    { id: '', number: '', floor: '', direction: '', type: 'רגילה', rooms: '', parking: '', storage: '', notes: '' };
+    { id: '', number: '', floor: '', direction: '', type: 'רגילה', rooms: '', parking: '', storage: '', notes: '', family_name: '', is_rented: false, payer: 'owner' };
   $('modal').innerHTML = `
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>${a.id ? 'דירה ' + esc(a.number) : 'דירה חדשה'}</h2>
+    <label>שם משפחה</label><input id="f_family" value="${esc(a.family_name)}" autocomplete="off">
+    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on');$('f_payer_box').style.display=this.querySelector('.sw.on')?'':'none'"><span>🔑 הדירה מושכרת</span><span class="sw ${a.is_rented ? 'on' : ''}" id="f_rented"></span></div>
+    <div id="f_payer_box" style="${a.is_rented ? '' : 'display:none'}">
+      <label>מי משלם ועד בית?</label>
+      <div class="seg" id="f_payer" data-v="${a.payer}"><button class="${a.payer !== 'tenant' ? 'on' : ''}" onclick="pickRole(this,'owner')">הבעלים</button><button class="${a.payer === 'tenant' ? 'on' : ''}" onclick="pickRole(this,'tenant')">השוכר</button></div>
+    </div>
     <div class="row">
       <div><label>מספר דירה</label><input id="f_number" value="${esc(a.number)}" inputmode="numeric"></div>
       <div><label>קומה (0 = קרקע)</label><input id="f_floor" type="number" value="${esc(a.floor)}" inputmode="numeric"></div>
@@ -465,7 +571,11 @@ function openApt(id) {
 }
 
 function saveApt(id) {
+  const prev = state.apartments.find(x => x.id === id) || {};
+  const rented = $('f_rented').classList.contains('on');
   const apt = {
+    invite_token: prev.invite_token, family_name: $('f_family').value.trim(), is_rented: rented,
+    payer: rented ? $('f_payer').dataset.v : 'owner',
     id: id, building_id: currentId, number: $('f_number').value.trim(), floor: $('f_floor').value,
     direction: $('f_direction').value, type: $('f_type').value, rooms: $('f_rooms').value,
     parking: $('f_parking').value.trim(), storage: $('f_storage').value.trim(), notes: $('f_notes').value.trim()
@@ -480,7 +590,232 @@ function saveApt(id) {
 function delApt(id) {
   const a = state.apartments.find(x => x.id === id);
   if (!confirm('למחוק את דירה ' + a.number + '?')) return;
-  api('deleteApartment', id).then(d => { state = d; closeModal(); render(); toast('נמחק'); }).catch(fail);
+  api('deleteApartment', id).then(d => { state = d; page = { name: 'building' }; closeModal(); render(); toast('נמחק'); }).catch(fail);
+}
+
+// ===================== עמוד דירה =====================
+const ROLES = { owner: 'בעלים', tenant: 'שוכר/ת', family: 'בן/בת משפחה' };
+const waNum = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '972' + d.slice(1); return d; };
+const telHref = p => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
+const inviteUrl = tok => location.origin + location.pathname + '?invite=' + encodeURIComponent(tok);
+
+function goApt(id) { page = { name: 'apt', id }; closeModal(); render(); window.scrollTo(0, 0); }
+function goBuilding() { page = { name: 'building' }; closeModal(); render(); }
+
+function renderAptPage() {
+  const a = state.apartments.find(x => x.id === page.id);
+  if (!a) { page = { name: 'building' }; return renderBuilding(); }
+  const b = state.buildings.find(x => x.id === a.building_id);
+  currentId = b.id; setTheme(b.color);
+  $('hdr').style.display = '';
+  $('hdr').innerHTML = `
+    <button class="back" onclick="goBuilding()">→</button>
+    <div class="hdr-title"><b>דירה ${esc(a.number)}${a.family_name ? ' · ' + esc(a.family_name) : ''}</b><small>${b.emoji} ${esc(b.name)} · ${floorName(a.floor)}</small></div>
+    <span style="width:40px"></span>`;
+  const all = contactsOf(a.id);
+  const active = all.filter(c => c.active).sort((x, y) => (y.is_primary - x.is_primary));
+  const past = all.filter(c => !c.active);
+  const pend = pendingOf(a.id);
+  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
+  const detail = (k, v, missing) => `<div class="drow"><span>${k}</span><b class="${!v && missing ? 'missing' : ''}">${v ? esc(v) : (missing ? 'חסר' : '—')}</b></div>`;
+  $('app').innerHTML = `${demo}
+    ${pend.length ? `<button class="pending-banner" onclick="openInbox('${esc(a.id)}')">📥 הדייר שלח פרטים. לחץ לבדיקה ואישור<span>${pend.length}</span></button>` : ''}
+    <div class="apt-hero">
+      <div class="apt-num">${esc(a.number)}</div>
+      <div class="apt-hero-txt">
+        <b>${a.family_name ? 'משפחת ' + esc(a.family_name) : 'עוד אין שם משפחה'}</b>
+        <div class="pills">
+          <span class="pill">${a.is_rented ? '🔑 מושכרת' : '🏠 גרים בעלים'}</span>
+          <span class="pill">💰 משלם: ${a.payer === 'tenant' ? 'השוכר' : 'הבעלים'}</span>
+        </div>
+      </div>
+      <button class="icon-btn small" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button>
+    </div>
+
+    <div class="card">
+      <div class="head-row"><h2>אנשי קשר</h2><button class="btn2" onclick="openContact(null,'${esc(a.id)}')">+ איש קשר</button></div>
+      ${active.length ? active.map(contactRow).join('') : `
+        <div class="empty-box">
+          <div class="empty-em">👥</div>
+          <p>עוד אין אנשי קשר בדירה</p>
+          <button class="btn" onclick="shareApt('${esc(a.id)}')">💬 שלח לדייר למילוי</button>
+        </div>`}
+    </div>
+
+    ${active.length ? `<button class="share-row" onclick="shareApt('${esc(a.id)}')"><span>💬</span><div><b>שלח לדייר קישור לעדכון פרטים</b><small>הדייר ממלא, ואתה מאשר</small></div><span class="chev">‹</span></button>` : ''}
+
+    <div class="card">
+      <div class="head-row"><h2>פרטי הדירה</h2><button class="btn2" onclick="openApt('${esc(a.id)}')">עריכה</button></div>
+      ${detail('קומה', floorName(a.floor))}
+      ${detail('כיוון', a.direction)}
+      ${detail('חדרים', a.rooms !== '' ? String(a.rooms) : '')}
+      ${detail('סוג', a.type)}
+      ${detail('חניה', a.parking, true)}
+      ${detail('מחסן', a.storage, true)}
+      ${a.notes ? `<p class="notes">${esc(a.notes)}</p>` : ''}
+    </div>
+
+    ${past.length ? `
+    <details class="card history">
+      <summary><h2>היסטוריה</h2><span class="muted">${past.length} דיירים קודמים</span></summary>
+      ${past.map(c => `<div class="hrow"><div><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small>${esc(c.phone)}${c.left_at ? ' · עזב/ה ב-' + new Date(c.left_at).toLocaleDateString('he-IL') : ''}</small></div>
+        <button class="link-danger small" onclick="delContact('${esc(c.id)}')">מחיקה</button></div>`).join('')}
+    </details>` : ''}`;
+}
+
+function contactRow(c) {
+  const initial = (c.name || '?').trim().charAt(0);
+  return `<div class="crow">
+    <button class="avatar" onclick="openContact('${esc(c.id)}')">${esc(initial)}</button>
+    <button class="cinfo" onclick="openContact('${esc(c.id)}')">
+      <b>${esc(c.name)} ${c.is_primary ? '<span class="star">⭐</span>' : ''}</b>
+      <small><span class="role">${ROLES[c.role] || ''}</span> ${esc(c.phone)}</small>
+    </button>
+    ${c.phone ? `<a class="cbtn" href="${telHref(c.phone)}" aria-label="חיוג">📞</a>
+    <a class="cbtn wa" href="https://wa.me/${waNum(c.phone)}" target="_blank" rel="noopener" aria-label="וואטסאפ">💬</a>` : ''}
+  </div>`;
+}
+
+// ---------- איש קשר ----------
+function openContact(id, aptId) {
+  const c = state.contacts.find(x => x.id === id) ||
+    { id: '', apartment_id: aptId, name: '', phone: '', email: '', role: 'owner', is_primary: !contactsOf(aptId).some(x => x.active) };
+  const roleBtns = Object.keys(ROLES).map(k => `<button class="${c.role === k ? 'on' : ''}" onclick="pickRole(this,'${k}')">${ROLES[k]}</button>`).join('');
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>${c.id ? 'עריכת איש קשר' : 'איש קשר חדש'}</h2>
+    <label>שם</label><input id="c_name" value="${esc(c.name)}" autocomplete="off">
+    <label>טלפון</label><input id="c_phone" type="tel" inputmode="tel" dir="ltr" value="${esc(c.phone)}" placeholder="050-0000000">
+    <label>אימייל (לא חובה)</label><input id="c_email" type="email" inputmode="email" dir="ltr" value="${esc(c.email)}">
+    <label>תפקיד</label><div class="seg" id="c_role" data-v="${c.role}">${roleBtns}</div>
+    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on')"><span>⭐ איש קשר ראשי</span><span class="sw ${c.is_primary ? 'on' : ''}" id="c_primary"></span></div>
+    <div class="actions">
+      <button class="btn" onclick="saveContact('${esc(c.id)}','${esc(c.apartment_id)}')">שמירה</button>
+      <button class="btn2" onclick="closeModal()">ביטול</button>
+    </div>
+    ${c.id ? `<div class="actions"><button class="btn2" onclick="contactLeft('${esc(c.id)}')">🚪 עזב/ה את הדירה</button><button class="btn-danger" onclick="delContact('${esc(c.id)}')">מחיקה</button></div>` : ''}
+  </div></div>`;
+}
+function pickRole(btn, k) {
+  const seg = btn.parentElement; seg.dataset.v = k;
+  seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
+}
+function saveContact(id, aptId) {
+  const c = {
+    id: id || undefined, apartment_id: aptId, name: $('c_name').value.trim(), phone: $('c_phone').value.trim(),
+    email: $('c_email').value.trim(), role: $('c_role').dataset.v, is_primary: $('c_primary').classList.contains('on')
+  };
+  if (!c.name) return toast('חסר שם');
+  if (c.phone && !validPhone(c.phone)) return toast('מספר הטלפון לא נראה תקין');
+  api('saveContact', c).then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
+}
+function contactLeft(id) {
+  const c = state.contacts.find(x => x.id === id);
+  if (!confirm(c.name + ' עזב/ה את הדירה? הוא/היא יעבור/תעבור להיסטוריה.')) return;
+  api('contactLeft', id).then(d => { state = d; closeModal(); render(); toast('הועבר להיסטוריה'); }).catch(fail);
+}
+function delContact(id) {
+  if (!confirm('למחוק לגמרי את איש הקשר?')) return;
+  api('deleteContact', id).then(d => { state = d; closeModal(); render(); toast('נמחק'); }).catch(fail);
+}
+function validPhone(p) { const d = String(p).replace(/\D/g, ''); return /^0\d{8,9}$/.test(d) || /^972\d{8,9}$/.test(d); }
+
+// ---------- שליחת קישורים ----------
+function openWhatsApp(text, phone) {
+  const url = 'https://wa.me/' + (phone ? waNum(phone) : '') + '?text=' + encodeURIComponent(text);
+  window.open(url, '_blank', 'noopener');
+}
+function copyText(t) {
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('הקישור הועתק 📋'), () => prompt('העתק את הקישור:', t));
+  else prompt('העתק את הקישור:', t);
+}
+function shareApt(aid) {
+  const a = state.apartments.find(x => x.id === aid);
+  const b = state.buildings.find(x => x.id === a.building_id);
+  const primary = contactsOf(aid).find(c => c.active && c.is_primary && c.phone);
+  const url = inviteUrl(a.invite_token);
+  const text = `שלום! 👋 כאן ועד הבית של ${b.name}.\nנשמח שתמלאו את פרטי הקשר של דירה ${a.number}. לוקח דקה:\n${url}`;
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>קישור אישי לדירה ${esc(a.number)}</h2>
+    <p class="muted">הדייר ימלא את הפרטים, והם יחכו לאישור שלך לפני שייכנסו לאפליקציה.</p>
+    <div class="link-box" dir="ltr">${esc(url)}</div>
+    ${primary ? `<button class="btn block" onclick="openWhatsApp(decodeURIComponent('${encodeURIComponent(text)}'),'${esc(primary.phone)}')">💬 שלח בוואטסאפ ל${esc(primary.name)}</button>` : ''}
+    <button class="${primary ? 'btn2' : 'btn'} block" onclick="openWhatsApp(decodeURIComponent('${encodeURIComponent(text)}'))">💬 שלח בוואטסאפ (בחירת איש קשר)</button>
+    <button class="btn2 block" onclick="copyText('${esc(url)}')">📋 העתקת הקישור</button>
+    <button class="link-danger" onclick="regenToken('apartment','${esc(a.id)}')">ביטול הקישור ויצירת קישור חדש</button>
+  </div></div>`;
+}
+function shareBuilding() {
+  const b = current();
+  const url = inviteUrl(b.invite_token);
+  const text = `שלום לכל הדיירים! 👋\nאנחנו מעדכנים את פרטי הקשר של ועד הבית ב${b.name}.\nנשמח שכל דירה תמלא את הפרטים שלה בקישור. לוקח דקה:\n${url}\nתודה! 🙏`;
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>${b.emoji} קישור לכל הבניין</h2>
+    <p class="muted">שלחו אותו לקבוצת הוואטסאפ של הבניין. כל דייר בוחר את הדירה שלו וממלא, ואתה מאשר כל טופס.</p>
+    <div class="link-box" dir="ltr">${esc(url)}</div>
+    <button class="btn block" onclick="openWhatsApp(decodeURIComponent('${encodeURIComponent(text)}'))">💬 שלח לקבוצת הבניין</button>
+    <button class="btn2 block" onclick="copyText('${esc(url)}')">📋 העתקת הקישור</button>
+    <button class="link-danger" onclick="regenToken('building','${esc(b.id)}')">ביטול הקישור ויצירת קישור חדש</button>
+  </div></div>`;
+}
+function regenToken(kind, id) {
+  if (!confirm('הקישור הנוכחי יפסיק לעבוד. ליצור קישור חדש?')) return;
+  api('newToken', kind, id).then(d => {
+    state = d; toast('נוצר קישור חדש');
+    kind === 'building' ? shareBuilding() : shareApt(id);
+  }).catch(fail);
+}
+
+// ---------- תיבת אישורים ----------
+function openInbox(aptId) {
+  const list = (aptId ? pendingOf(aptId) : pendingInBuilding(currentId))
+    .map(s => ({ s, a: state.apartments.find(x => x.id === s.apartment_id) }))
+    .sort((x, y) => parseFloat(x.a.number) - parseFloat(y.a.number));
+  if (!list.length) { closeModal(); return toast('אין טפסים שממתינים לאישור 🎉'); }
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>📥 ממתינים לאישור (${list.length})</h2>
+    ${list.map(({ s, a }) => subCard(s, a, aptId)).join('')}
+  </div></div>`;
+}
+function subCard(s, a, aptId) {
+  const p = s.payload || {};
+  const hasActive = contactsOf(a.id).some(c => c.active);
+  const fills = [];
+  if (p.parking && !a.parking) fills.push('חניה ' + esc(p.parking));
+  if (p.storage && !a.storage) fills.push('מחסן ' + esc(p.storage));
+  return `<div class="sub">
+    <div class="sub-head"><span class="sub-num">${esc(a.number)}</span><div><b>${p.family_name ? 'משפחת ' + esc(p.family_name) : 'ללא שם משפחה'}</b>
+      <small>${p.is_rented ? '🔑 שוכרים' : '🏠 בעלים גרים'} · משלם: ${p.payer === 'tenant' ? 'השוכר' : 'הבעלים'} · ${new Date(s.created_at).toLocaleDateString('he-IL')}</small></div></div>
+    ${(p.contacts || []).map(c => `<div class="sub-c"><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small dir="ltr">${esc(c.phone)}${c.email ? ' · ' + esc(c.email) : ''}</small></div>`).join('')}
+    ${fills.length ? `<div class="sub-fill">🅿️ ימולא בדירה: ${fills.join(', ')}</div>` : ''}
+    ${p.note ? `<div class="sub-fill">📝 ${esc(p.note)}</div>` : ''}
+    ${hasActive ? `<label class="check"><input type="checkbox" id="rep_${esc(s.id)}"> להעביר את אנשי הקשר הקיימים בדירה להיסטוריה</label>` : ''}
+    <div class="actions">
+      <button class="btn" onclick="approveSub('${esc(s.id)}','${aptId ? esc(aptId) : ''}')">✓ אישור</button>
+      <button class="btn-danger" onclick="rejectSub('${esc(s.id)}','${aptId ? esc(aptId) : ''}')">דחייה</button>
+    </div>
+  </div>`;
+}
+function approveSub(id, aptId) {
+  const box = $('rep_' + id);
+  api('approveSubmission', id, box ? box.checked : false).then(d => {
+    state = d; render(); toast('אושר ונשמר ✓');
+    if ((aptId ? pendingOf(aptId) : pendingInBuilding(currentId)).length) openInbox(aptId || null); else closeModal();
+  }).catch(fail);
+}
+function rejectSub(id, aptId) {
+  if (!confirm('לדחות את הטופס? הפרטים לא יישמרו.')) return;
+  api('rejectSubmission', id).then(d => {
+    state = d; render(); toast('נדחה');
+    if ((aptId ? pendingOf(aptId) : pendingInBuilding(currentId)).length) openInbox(aptId || null); else closeModal();
+  }).catch(fail);
 }
 
 // ===================== הגדרות בניין =====================
@@ -557,6 +892,8 @@ function showError(e) {
 }
 
 async function start() {
+  const tok = new URLSearchParams(location.search).get('invite');
+  if (tok) return startInvite(tok);
   try {
     if (!IS_DEMO) {
       const { data } = await sb.auth.getSession();
@@ -576,4 +913,4 @@ async function start() {
     render();
   } catch (e) { showError(e); }
 }
-start();
+

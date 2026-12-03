@@ -8,7 +8,7 @@
 
 ## מצב נוכחי
 - [x] שלב 1: הגדרת הבניין, הקומות והדירות (כולל תמיכה בכמה בניינים)
-- [ ] שלב 2: דיירים ובעלי דירות
+- [x] שלב 2: דיירים, אנשי קשר, היסטוריה וטופס מילוי עצמי לדיירים (עם אישור ועד)
 - [ ] שלב 3: גבייה ומעקב תשלומים
 - [ ] שלב 4: הוצאות וספקים
 - [ ] שלב 5: משימות תחזוקה
@@ -18,7 +18,7 @@
 ### 1. Supabase
 1. נרשמים ב-supabase.com ויוצרים פרויקט חדש (אזור: Frankfurt / Europe).
 2. **SQL Editor ← New query** — מדביקים את `supabase/schema.sql`, מחליפים את `YOUR_EMAIL@example.com` באימייל שלך, ולוחצים **Run**.
-   אחר כך מריצים באותו אופן את העדכונים לפי הסדר: `supabase/002_multi_buildings.sql`.
+   אחר כך מריצים באותו אופן את העדכונים לפי הסדר: `supabase/002_multi_buildings.sql`, `supabase/003_residents.sql`.
 3. **Authentication ← URL Configuration** — ב-Site URL וב-Redirect URLs שמים את כתובת האתר (ראו שלב 2).
 4. **Project Settings ← API** — מעתיקים את Project URL ואת המפתח הציבורי (anon / publishable) לקובץ `js/config.js`.
 
