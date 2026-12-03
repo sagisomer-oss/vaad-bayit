@@ -147,13 +147,15 @@ const toRow = a => ({
   type: a.type || 'רגילה', rooms: a.rooms === '' || a.rooms == null ? null : Number(a.rooms),
   parking: a.parking || null, storage: a.storage || null, notes: a.notes || null,
   family_name: a.family_name || null, is_rented: !!a.is_rented, payer: a.payer === 'tenant' ? 'tenant' : 'owner', preferred_method: a.preferred_method || null,
-  pay_frequency: a.pay_frequency || null, so_day: a.so_day ? Number(a.so_day) : null, so_end: a.so_end || null
+  pay_frequency: a.pay_frequency || null, so_day: a.so_day ? Number(a.so_day) : null, so_end: a.so_end || null,
+  dues_exempt: !!a.dues_exempt, exempt_reason: a.exempt_reason || null
 });
 const fromRow = r => ({
   id: r.id, building_id: r.building_id, number: r.number, floor: r.floor, direction: r.direction || '', type: r.type || 'רגילה',
   rooms: r.rooms == null ? '' : Number(r.rooms), parking: r.parking || '', storage: r.storage || '', notes: r.notes || '',
   family_name: r.family_name || '', is_rented: !!r.is_rented, payer: r.payer || 'owner', invite_token: r.invite_token, preferred_method: r.preferred_method || '',
-  pay_frequency: r.pay_frequency || '', so_day: r.so_day || '', so_end: r.so_end || ''
+  pay_frequency: r.pay_frequency || '', so_day: r.so_day || '', so_end: r.so_end || '',
+  dues_exempt: !!r.dues_exempt, exempt_reason: r.exempt_reason || ''
 });
 const fromC = r => ({ id: r.id, apartment_id: r.apartment_id, name: r.name, phone: r.phone || '', email: r.email || '', role: r.role,
   is_primary: !!r.is_primary, active: !!r.active, left_at: r.left_at });
@@ -503,7 +505,7 @@ function aptCell(a) {
   const on = selMode && sel.has(a.id);
   const hasContacts = contactsOf(a.id).some(c => c.active);
   const pend = pendingOf(a.id).length;
-  const pst = hasRate(a.id) ? STATUS[ledger(a, current()).status].c : '';
+  const pst = hasRate(a.id) && !a.dues_exempt ? STATUS[ledger(a, current()).status].c : '';
   return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''} ${pst ? 'pay-' + pst : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
     ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
     ${a.family_name ? `<div class="fam">${esc(a.family_name).replace(/([\/\-־,])/g, '$1&#8203;')}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}

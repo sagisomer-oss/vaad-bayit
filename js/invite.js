@@ -105,6 +105,7 @@ function renderInvite() {
 }
 
 function planSection(b) {
+  if (inv.apt && inv.apt.exempt) return '';
   const pl = inv.plan;
   const bankInfo = b.bank_account ? `<small>🏦 ${esc(b.bank_name || '')}${b.bank_branch ? ', סניף ' + esc(b.bank_branch) : ''}, חשבון <span dir="ltr">${esc(b.bank_account)}</span></small>` : '';
   const methodPart = inv.methods.length === 1
@@ -141,7 +142,8 @@ function invSubmit() {
     contacts.push({ name: inv.owner.name.trim(), phone: inv.owner.phone.trim(), email: '', role: 'owner' });
   }
   const pl = inv.plan;
-  if (!pl.method) return toast('נא לבחור איך תשלמו');
+  const exempt = inv.apt && inv.apt.exempt;
+  if (!exempt && !pl.method) return toast('נא לבחור איך תשלמו');
   if (pl.method === 'standing') {
     if (pl.so_day && !(Number(pl.so_day) >= 1 && Number(pl.so_day) <= 31)) return toast('יום הירידה צריך להיות בין 1 ל-31');
     if (!pl.no_end && !pl.so_end) return toast('נא לבחור מתי הוראת הקבע מסתיימת');
@@ -150,7 +152,7 @@ function invSubmit() {
     so_day: pl.method === 'standing' && pl.so_day ? String(Number(pl.so_day)) : '',
     so_end: pl.method === 'standing' && !pl.no_end && pl.so_end ? pl.so_end + '-01' : '' };
   const payload = {
-    plan, family_name: inv.family_name.trim(), is_rented: inv.is_rented,
+    plan: exempt ? {} : plan, family_name: inv.family_name.trim(), is_rented: inv.is_rented,
     parking: inv.parking.trim(), storage: inv.storage.trim(), note: inv.note.trim().slice(0, 500), contacts
   };
   const btn = $('i_send'); btn.disabled = true; btn.textContent = 'שולחים…';

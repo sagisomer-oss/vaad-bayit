@@ -68,6 +68,8 @@ function amountForMonths(apt, b, n) {
 const paymentsOf = aptId => state.payments.filter(p => p.apartment_id === aptId).sort((x, y) => (y.received_at + y.created_at).localeCompare(x.received_at + x.created_at));
 
 function ledger(apt, b, extra = 0) {
+  if (apt.dues_exempt) return { start: curMonth(), cur: curMonth(), months: [], dueNow: 0, paid: 0, balance: 0, paidThrough: null,
+    status: 'exempt', periodAmount: 0, freq: freqOf(apt, b), dueDate: today(), graceDate: today(), p0: 0, monthly: 0 };
   const start = (b.billing_start || curMonth() + '-01').slice(0, 7);
   const cur = curMonth();
   const fk = freqOf(apt, b);
@@ -108,21 +110,22 @@ const STATUS = {
   partial: { c: 'partial', l: l => 'חסר ' + nis(-l.balance) },
   late: { c: 'late', l: l => 'חוב ' + nis(-l.balance) },
   flex: { c: 'flex', l: l => l.paidThrough ? 'שולם עד ' + monthShort(l.paidThrough) : 'טרם שולם' },
-  due: { c: 'flex', l: l => 'צפוי עד ' + fmtDate(l.dueDate).slice(0, -5) },
-  norate: { c: 'none', l: () => 'לא הוגדר תעריף' }
+  due: { c: 'flex', l: l => 'צפוי עד ' + fmtDate(l.graceDate).slice(0, -5) },
+  norate: { c: 'none', l: () => 'לא הוגדר תעריף' },
+  exempt: { c: 'none', l: () => 'פטורה' }
 };
 
 // ---------- לשונית גבייה ----------
 function collectionView(b) {
   const apts = aptsOf(b.id);
   const rows = apts.map(a => ({ a, l: ledger(a, b) }));
-  const configured = rows.filter(r => r.l.status !== 'norate');
+  const configured = rows.filter(r => r.l.status !== 'norate' && r.l.status !== 'exempt');
   const ok = configured.filter(r => r.l.status === 'ok').length;
   const debt = configured.reduce((s, r) => s + (r.l.balance < 0 ? -r.l.balance : 0), 0);
   const cm = curMonth();
   const ids = new Set(apts.map(a => a.id));
   const collected = state.payments.filter(p => ids.has(p.apartment_id) && !p.voided_at && p.received_at.slice(0, 7) === cm).reduce((s, p) => s + Number(p.amount), 0);
-  const order = { late: 0, partial: 1, due: 2, flex: 2, norate: 3, ok: 4 };
+  const order = { late: 0, partial: 1, due: 2, flex: 2, norate: 3, ok: 4, exempt: 5 };
   rows.sort((x, y) => (order[x.l.status] - order[y.l.status]) || (parseFloat(x.a.number) - parseFloat(y.a.number)));
   const pct = configured.length ? Math.round(ok / configured.length * 100) : 0;
   if (!configured.length) {
@@ -153,15 +156,19 @@ function collectionView(b) {
     ${rows.map(({ a, l }) => `
       <div class="prow" onclick="goApt('${esc(a.id)}')">
         <span class="pnum st-${STATUS[l.status].c}">${esc(a.number)}</span>
-        <div class="pinfo"><b>${a.family_name ? esc(a.family_name) : 'דירה ' + esc(a.number)}</b><small>${l.monthly ? nis(l.monthly) + ' לחודש · ' + FREQ[l.freq].l + (a.preferred_method === 'standing' ? ' · הו״ק' : '') : '—'}</small></div>
+        <div class="pinfo"><b>${a.family_name ? esc(a.family_name) : 'דירה ' + esc(a.number)}</b><small>${a.dues_exempt ? 'פטורה מדמי ועד' + (a.exempt_reason ? ' · ' + esc(a.exempt_reason) : '') : l.monthly ? nis(l.monthly) + ' לחודש · ' + FREQ[l.freq].l + (a.preferred_method === 'standing' ? ' · הו״ק' : '') : '—'}</small></div>
         <span class="chip-st st-${STATUS[l.status].c}">${STATUS[l.status].l(l)}</span>
-        ${canPay() && l.status !== 'norate' ? `<button class="plus" onclick="event.stopPropagation();openPayment('${esc(a.id)}')" aria-label="רשום תשלום">+</button>` : ''}
+        ${canPay() && l.status !== 'norate' && l.status !== 'exempt' ? `<button class="plus" onclick="event.stopPropagation();openPayment('${esc(a.id)}')" aria-label="רשום תשלום">+</button>` : ''}
       </div>`).join('')}
   </div>`;
 }
 
 // ---------- כרטיס דמי ועד בעמוד הדירה ----------
 function duesCard(a, b) {
+  if (a.dues_exempt) {
+    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="btn2" onclick="openSetRate('${esc(a.id)}')">עריכה</button>` : ''}</div>
+      <div class="exempt-box">🕊️ הדירה פטורה מדמי ועד${a.exempt_reason ? `<small>${esc(a.exempt_reason)}</small>` : ''}</div></div>`;
+  }
   const l = ledger(a, b);
   if (l.status === 'norate') {
     return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2></div>
@@ -172,7 +179,7 @@ function duesCard(a, b) {
   const strip = l.months.slice(Math.max(0, from), Math.max(0, from) + 12).filter(m => m.k >= l.start);
   const pays = paymentsOf(a.id);
   const big = l.balance < 0 ? `<div class="bal st-${STATUS[l.status].c}"><small>לתשלום</small><b>${nis(-l.balance)}</b></div>`
-    : l.status === 'due' ? `<div class="bal st-flex"><small>תשלום צפוי עד ${fmtDate(l.dueDate)}</small><b>${nis(l.periodAmount)}</b></div>`
+    : l.status === 'due' ? `<div class="bal st-flex"><small>תשלום צפוי עד ${fmtDate(l.graceDate)}</small><b>${nis(l.periodAmount)}</b></div>`
     : `<div class="bal st-ok"><small>${l.balance > 0 ? 'שולם מראש' : 'מעודכן'}</small><b>${l.balance > 0 ? nis(l.balance) : '✓'}</b></div>`;
   const reps = reportsOf(a.id).length;
   return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
@@ -204,7 +211,7 @@ function payRow(p) {
 let payCtx = null;
 function openPayment(aptId, prefill) {
   const b = current();
-  const apts = aptsOf(b.id).filter(a => hasRate(a.id)).sort((x, y) => parseFloat(x.number) - parseFloat(y.number));
+  const apts = aptsOf(b.id).filter(a => hasRate(a.id) && !a.dues_exempt).sort((x, y) => parseFloat(x.number) - parseFloat(y.number));
   if (!apts.length) return toast('קודם צריך להגדיר תעריפים');
   const a = apts.find(x => x.id === aptId) || apts[0];
   payCtx = Object.assign({ reportId: null }, prefill || {});
@@ -330,6 +337,10 @@ function openSetRate(aptId) {
   <div class="sheet-bg" onclick="if(event.target===this)closeModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>הגדרות תשלום · דירה ${esc(a.number)}</h2>
+    <div class="toggle" onclick="const s=this.querySelector('.sw');s.classList.toggle('on');$('r_body').style.display=s.classList.contains('on')?'none':'';$('r_exempt_box').style.display=s.classList.contains('on')?'':'none'">
+      <span>🕊️ הדירה פטורה מדמי ועד</span><span class="sw ${a.dues_exempt ? 'on' : ''}" id="r_exempt"></span></div>
+    <div id="r_exempt_box" style="${a.dues_exempt ? '' : 'display:none'}"><label>סיבה (לא חובה)</label><input id="r_reason" value="${esc(a.exempt_reason)}" placeholder="למשל: דירת השוער"></div>
+    <div id="r_body" style="${a.dues_exempt ? 'display:none' : ''}">
     <div class="row">
       <div><label>סכום חודשי (₪)</label><input id="r_amount" type="number" inputmode="decimal" min="0" step="0.01" value="${cur || ''}" data-orig="${cur || ''}"></div>
       <div><label>החל מחודש</label><input id="r_from" type="month" value="${from}"></div>
@@ -348,10 +359,21 @@ function openSetRate(aptId) {
       </div>
       <p class="muted">השאר "מסתיימת" ריק אם אין תאריך סיום.</p>
     </div>
+    </div>
     <div class="actions"><button class="btn" onclick="saveRate('${esc(aptId)}')">שמירה</button><button class="btn2" onclick="closeModal()">ביטול</button></div>
   </div></div>`;
 }
 function saveRate(aptId) {
+  const a0 = state.apartments.find(x => x.id === aptId);
+  const exempt = $('r_exempt').classList.contains('on');
+  if (exempt || a0.dues_exempt) {
+    const reason = $('r_reason').value.trim();
+    if (exempt) {
+      if (a0.dues_exempt && (a0.exempt_reason || '') === reason) return closeModal();
+      return api('saveApartment', Object.assign({}, a0, { dues_exempt: true, exempt_reason: reason }))
+        .then(d => { state = d; closeModal(); render(); toast('הדירה סומנה כפטורה ✓'); }).catch(fail);
+    }
+  }
   const el = $('r_amount'), amount = Number(el.value), from = $('r_from').value;
   if (el.value === '' || !(amount >= 0)) return toast('נא להזין סכום');
   if (!from) return toast('נא לבחור חודש');
@@ -361,8 +383,8 @@ function saveRate(aptId) {
   const soEnd = method === 'standing' && $('r_soend').value ? $('r_soend').value + '-01' : null;
   const a = state.apartments.find(x => x.id === aptId);
   const rateChanged = el.value !== el.dataset.orig || !hasRate(aptId);
-  const plan = { preferred_method: method, pay_frequency: freq, so_day: soDay, so_end: soEnd };
-  const planChanged = (a.preferred_method || '') !== method || (a.pay_frequency || '') !== freq || String(a.so_day || '') !== String(soDay || '') || String(a.so_end || '').slice(0, 7) !== String(soEnd || '').slice(0, 7);
+  const plan = { preferred_method: method, pay_frequency: freq, so_day: soDay, so_end: soEnd, dues_exempt: false, exempt_reason: null };
+  const planChanged = a.dues_exempt || (a.preferred_method || '') !== method || (a.pay_frequency || '') !== freq || String(a.so_day || '') !== String(soDay || '') || String(a.so_end || '').slice(0, 7) !== String(soEnd || '').slice(0, 7);
   let chain = Promise.resolve(state);
   if (rateChanged) chain = chain.then(() => api('setDues', [{ apartment_id: aptId, amount, effective_from: from + '-01' }]));
   if (planChanged) chain = chain.then(d => api('saveApartment', Object.assign({}, (d.apartments || []).find(x => x.id === aptId) || a, plan)));
@@ -374,7 +396,7 @@ function computeAlerts(b) {
   const out = [];
   const t = today();
   aptsOf(b.id).forEach(a => {
-    if (!hasRate(a.id)) return;
+    if (!hasRate(a.id) || a.dues_exempt) return;
     const l = ledger(a, b);
     const who = 'דירה ' + a.number + (a.family_name ? ' (' + a.family_name + ')' : '');
     const standing = a.preferred_method === 'standing';
@@ -414,7 +436,7 @@ function openAlerts() {
 // ---------- תבנית תעריפים ----------
 function openDuesTemplate() {
   const b = current();
-  const apts = aptsOf(b.id);
+  const apts = aptsOf(b.id).filter(a => !a.dues_exempt);
   const groupBy = key => { const g = {}; apts.forEach(a => { const k = key(a); (g[k] = g[k] || []).push(a); }); return g; };
   const byRooms = groupBy(a => a.rooms === '' ? '' : String(a.rooms));
   const byType = groupBy(a => a.type || 'רגילה');
@@ -445,6 +467,7 @@ function applyTemplate() {
   if (!from) return toast('נא לבחור חודש');
   const list = [];
   aptsOf(currentId).forEach(a => {
+    if (a.dues_exempt) return;
     const t = a.type || 'רגילה', r = a.rooms === '' ? '' : String(a.rooms);
     const amt = t in types ? types[t] : (r in rooms ? rooms[r] : null);
     if (amt != null && amt >= 0) list.push({ apartment_id: a.id, amount: amt, effective_from: from + '-01' });
