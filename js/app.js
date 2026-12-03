@@ -16,7 +16,7 @@ const sb = IS_DEMO ? null : window.supabase.createClient(CFG.supabaseUrl, CFG.su
 
 let userEmail = '';
 let state = { buildings: [], apartments: [], contacts: [], submissions: [], dues: [], payments: [], reports: [], role: 'admin' };
-let tab = 'apts'; // apts | pay
+let tab = 'pay'; // settings | apts | pay
 let currentId = store('get', 'vaad.building');
 let mode = 'view'; // view | wizard
 let page = { name: 'building' }; // building | apt
@@ -307,7 +307,7 @@ function watchModal() {
       if (state.buildings.length) return cancelWizard(true);
       return;
     }
-    if (page.name === 'apt') { page = { name: 'building' }; render(); }
+    if (page.name !== 'building') { page = pageStack.pop() || { name: 'building' }; render(); }
   });
 }
 function opts(list, sel) { return list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${v === '' ? '—' : esc(v)}</option>`).join(''); }
@@ -337,6 +337,8 @@ function render() {
     return renderWizard();
   }
   if (page.name === 'apt') return renderAptPage();
+  if (page.name === 'aptset') return renderAptSettings();
+  if (page.name === 'res') return renderResidentPage();
   renderBuilding();
 }
 
@@ -509,6 +511,13 @@ function renderHeader(b) {
     </button>
     <div class="hdr-actions">${bellButton(b)}${userEmail ? '<button class="logout" onclick="logout()">יציאה</button>' : ''}</div>`;
 }
+function renderSubHeader(title, sub) {
+  $('hdr').style.display = '';
+  $('hdr').innerHTML = `
+    <button class="back" onclick="goBack()">→</button>
+    <div class="hdr-title"><b>${title}</b><small>${sub}</small></div>
+    <span style="width:40px"></span>`;
+}
 
 function layout(bid) {
   const apts = aptsOf(bid);
@@ -520,67 +529,147 @@ function layout(bid) {
   const maxPos = Math.max(0, ...floors.map(f => byFloor[f].length));
   return { apts, byFloor, floors, maxPos };
 }
+const demoBar = () => IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
 
 function renderBuilding() {
   const b = current();
   currentId = b.id;
   setTheme(b.color);
   renderHeader(b);
-  const { apts, byFloor, floors, maxPos } = layout(b.id);
-  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
-  const posChips = selMode && maxPos > 1 ? `
-    <div class="chips"><span class="chips-lbl">בחר לפי מיקום בקומה:</span>
-      ${Array.from({ length: maxPos }, (_, i) => `<button class="chip ${posAllSelected(byFloor, floors, i) ? 'on' : ''}" onclick="togglePos(${i})">${i + 1}</button>`).join('')}
-    </div>` : '';
-  const tabs = selMode ? '' : `<div class="tabs"><button class="${tab === 'apts' ? 'on' : ''}" onclick="tab='apts';render()">🏢 דירות</button><button class="${tab === 'pay' ? 'on' : ''}" onclick="tab='pay';render()">💰 גבייה</button></div>`;
-  if (tab === 'pay' && !selMode) { $('app').innerHTML = demo + tabs + collectionView(b); return; }
-  $('app').innerHTML = `${demo}${tabs}
+  const T = [['settings', '⚙️ הגדרות'], ['apts', '🏢 דירות'], ['pay', '💰 גבייה']];
+  const tabs = selMode ? '' : `<div class="tabs">${T.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';selMode=false;render()">${l}</button>`).join('')}</div>`;
+  let body;
+  if (tab === 'settings') body = settingsView(b);
+  else if (tab === 'apts') body = statusApts(b);
+  else body = collectionView(b);
+  $('app').innerHTML = demoBar() + tabs + body;
+}
+
+function floorsGrid(L, cell, tappable) {
+  return L.floors.length ? L.floors.map(f => `
+    <div class="floor"><div class="floor-label ${tappable ? 'tappable' : ''}" ${tappable ? `onclick="toggleFloor(${f})"` : ''}>${floorShort(f)}</div>
+      <div class="apts">${L.byFloor[f].map(cell).join('')}</div>
+    </div>`).join('') : '<p class="muted">עדיין אין דירות.</p>';
+}
+
+// ---------- סטטוס: דירות ----------
+function statusApts(b) {
+  const L = layout(b.id);
+  const withC = L.apts.filter(a => contactsOf(a.id).some(c => c.active)).length;
+  return `
   <div class="stats">
-    <div><b>${apts.length}</b><span>דירות</span></div>
-    <div><b>${floors.length}</b><span>קומות</span></div>
-    <div><b>${b.elevator ? 'יש' : 'אין'}</b><span>מעלית</span></div>
+    <div><b>${L.apts.length}</b><span>דירות</span></div>
+    <div><b>${withC}</b><span>עם פרטי קשר</span></div>
+    <div><b>${L.floors.length}</b><span>קומות</span></div>
   </div>
-  ${selMode ? '' : residentsCard(b, apts)}
   <div class="card">
-    <div class="head-row"><h2>הדירות</h2>
-      <div class="head-actions">
-        ${selMode ? '' : '<button class="btn2" onclick="editBuilding()">⚙️</button><button class="btn2" onclick="enterSel()">☑️ עריכה מרובה</button><button class="btn2" onclick="openApt()">+ דירה</button>'}
-      </div></div>
-    <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לפתוח אותה'}</p>
+    <div class="head-row"><h2>הדירות</h2></div>
+    <p class="muted">לחץ על דירה כדי לראות את המצב שלה</p>
+    ${floorsGrid(L, statusCell, false)}
+    <div class="legend"><span class="lg ok"></span>שולם <span class="lg partial"></span>חלקי <span class="lg late"></span>חוב <span class="lg flex"></span>צפוי</div>
+  </div>`;
+}
+function statusCell(a) {
+  const pst = hasRate(a.id) && !a.dues_exempt ? STATUS[ledger(a, current()).status].c : '';
+  return `<div class="apt ${pst ? 'pay-' + pst : ''}" onclick="goApt('${esc(a.id)}')"><b>${esc(a.number)}</b>
+    ${a.family_name ? `<div class="fam">${esc(a.family_name).replace(/([\/\-־,])/g, '$1&#8203;')}</div>` : '<div class="meta">&nbsp;</div>'}
+    ${a.dues_exempt ? '<span class="tag">פטורה</span>' : ''}</div>`;
+}
+
+// ---------- הגדרות ----------
+let stab = 'building';
+function settingsView(b) {
+  const S = [['building', '🏢 בניין'], ['apts', '🚪 דירות'], ['res', '👥 דיירים']];
+  const sub = selMode ? '' : `<div class="subtabs">${S.map(([k, l]) => `<button class="${stab === k ? 'on' : ''}" onclick="stab='${k}';selMode=false;render()">${l}</button>`).join('')}</div>`;
+  if (stab === 'apts') return sub + settingsApts(b);
+  if (stab === 'res') return sub + settingsResidents(b);
+  return sub + settingsBuilding(b);
+}
+const row = (k, v, cls = '') => `<div class="drow"><span>${k}</span><b class="${cls}">${v}</b></div>`;
+
+function settingsBuilding(b) {
+  const L = layout(b.id);
+  const bank = b.bank_account ? `${esc(b.bank_name || 'בנק')}${b.bank_branch ? ', סניף ' + esc(b.bank_branch) : ''}, <span dir="ltr">${esc(b.bank_account)}</span>` : '';
+  return `
+  <div class="card">
+    <div class="head-row"><h2>${b.emoji} פרטי הבניין</h2><button class="edit-ic" onclick="editBuilding()" aria-label="עריכה">✏️</button></div>
+    ${row('שם', esc(b.name))}
+    ${row('כתובת', b.address ? esc(b.address) : '—')}
+    ${row('מעלית', b.elevator ? 'יש' : 'אין')}
+  </div>
+  <div class="card">
+    <div class="head-row"><h2>🏗️ מבנה</h2></div>
+    ${row('קומות', L.floors.length)}
+    ${row('דירות', L.apts.length)}
+    ${L.floors.map(f => row(floorName(f), L.byFloor[f].length + ' דירות · ' + L.byFloor[f].map(a => esc(a.number)).join(', '))).join('')}
+    <button class="btn2 block" onclick="openApt()">+ הוספת דירה</button>
+  </div>
+  <div class="card">
+    <div class="head-row"><h2>💰 גבייה</h2>${canPay() ? '<button class="edit-ic" onclick="openBillingSettings()" aria-label="עריכה">✏️</button>' : ''}</div>
+    ${row('מתחילים לגבות', monthLong(b.billing_start.slice(0, 7)))}
+    ${row('תדירויות מותרות', allowedFreqs(b).map(k => FREQ[k].l).join(', '))}
+    ${row('אמצעי תשלום', allowedMethods(b).map(k => METHODS[k]).join(', '))}
+    ${row('חשבון בנק', bank || 'לא הוגדר', bank ? '' : 'missing')}
+    ${b.bit_phone ? row('ביט / פייבוקס', `<span dir="ltr">${esc(b.bit_phone)}</span>`) : ''}
+    ${canPay() ? '<button class="btn2 block" onclick="openDuesTemplate()">🏷️ תבנית תעריפים</button>' : ''}
+  </div>
+  <button class="share-row" onclick="shareBuilding()"><span>🔗</span><div><b>קישור למילוי פרטים לכל הבניין</b><small>לשליחה בקבוצת הוואטסאפ של הבניין</small></div><span class="chev">‹</span></button>`;
+}
+
+function settingsApts(b) {
+  const L = layout(b.id);
+  const posChips = selMode && L.maxPos > 1 ? `
+    <div class="chips"><span class="chips-lbl">בחר לפי מיקום בקומה:</span>
+      ${Array.from({ length: L.maxPos }, (_, i) => `<button class="chip ${posAllSelected(L.byFloor, L.floors, i) ? 'on' : ''}" onclick="togglePos(${i})">${i + 1}</button>`).join('')}
+    </div>` : '';
+  return `
+  <div class="card">
+    <div class="head-row"><h2>הגדרות דירות</h2>
+      <div class="head-actions">${selMode ? '' : '<button class="btn2" onclick="enterSel()">☑️ עריכה מרובה</button><button class="btn2" onclick="openApt()">+ דירה</button>'}</div></div>
+    <p class="muted">${selMode ? 'סמן דירות, או לחץ על שם קומה כדי לסמן את כולה' : 'לחץ על דירה כדי לערוך את ההגדרות שלה'}</p>
     ${posChips}
-    ${floors.length ? floors.map(f => `
-      <div class="floor"><div class="floor-label ${selMode ? 'tappable' : ''}" ${selMode ? `onclick="toggleFloor(${f})"` : ''}>${floorShort(f)}</div>
-        <div class="apts">${byFloor[f].map(aptCell).join('')}</div>
-      </div>`).join('') : '<p class="muted">עדיין אין דירות. הוסף דירה ראשונה.</p>'}
+    ${floorsGrid(L, settingsCell, selMode)}
   </div>
   ${selMode ? `<div class="selbar"><span><b>${sel.size}</b> נבחרו</span>
       <button class="btn2" onclick="exitSel()">ביטול</button>
       <button class="btn" onclick="openBulk()" ${sel.size ? '' : 'disabled'}>עדכון</button></div>` : ''}`;
 }
-
-function aptCell(a) {
-  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).map(esc).join(' · ');
+function settingsCell(a) {
+  const meta = [a.rooms !== '' ? a.rooms + ' חד׳' : '', a.direction].filter(Boolean).map(esc).join('<br>');
   const on = selMode && sel.has(a.id);
-  const hasContacts = contactsOf(a.id).some(c => c.active);
-  const pend = pendingOf(a.id).length;
-  const pst = hasRate(a.id) && !a.dues_exempt ? STATUS[ledger(a, current()).status].c : '';
-  return `<div class="apt ${on ? 'sel' : ''} ${hasContacts ? 'filled' : ''} ${pst ? 'pay-' + pst : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goApt('${esc(a.id)}')`}">
-    ${on ? '<span class="check">✓</span>' : ''}${!selMode && pend ? '<span class="dot" title="ממתין לאישור"></span>' : ''}<b>${esc(a.number)}</b>
-    ${a.family_name ? `<div class="fam">${esc(a.family_name).replace(/([\/\-־,])/g, '$1&#8203;')}</div>` : `<div class="meta">${meta || '&nbsp;'}</div>`}
-    ${a.type && a.type !== 'רגילה' ? `<span class="tag">${esc(a.type)}</span>` : ''}</div>`;
+  const rate = a.dues_exempt ? 'פטורה' : hasRate(a.id) ? nis(rateFor(a.id, curMonth()) || rateFor(a.id, current().billing_start.slice(0, 7))) : '';
+  return `<div class="apt ${on ? 'sel' : ''}" onclick="${selMode ? `toggleApt('${esc(a.id)}')` : `goAptSet('${esc(a.id)}')`}">
+    ${on ? '<span class="check">✓</span>' : ''}<b>${esc(a.number)}</b>
+    <div class="meta">${meta || '&nbsp;'}</div>
+    ${rate ? `<span class="tag">${rate}</span>` : ''}</div>`;
 }
 
-function residentsCard(b, apts) {
+function settingsResidents(b) {
+  const apts = layout(b.id).apts.slice().sort((x, y) => parseFloat(x.number) - parseFloat(y.number));
   const withC = apts.filter(a => contactsOf(a.id).some(c => c.active)).length;
   const pend = pendingInBuilding(b.id).length;
   const pct = apts.length ? Math.round(withC / apts.length * 100) : 0;
-  return `<div class="card residents">
+  return `
+  <div class="card residents">
     <div class="head-row"><h2>👥 דיירים</h2><span class="muted">${withC} מתוך ${apts.length} דירות עם פרטי קשר</span></div>
     <div class="progress"><span style="width:${pct}%"></span></div>
     <div class="res-actions">
       <button class="btn2" onclick="shareBuilding()">🔗 קישור לבניין</button>
       <button class="${pend ? 'btn' : 'btn2'}" onclick="openInbox()">📥 ממתינים${pend ? ` <span class="badge">${pend}</span>` : ''}</button>
     </div>
+  </div>
+  <div class="card">
+    ${apts.map(a => {
+      const cs = contactsOf(a.id).filter(c => c.active);
+      const p = pendingOf(a.id).length;
+      return `<div class="prow" onclick="goRes('${esc(a.id)}')">
+        <span class="pnum st-none">${esc(a.number)}</span>
+        <div class="pinfo"><b>${a.family_name ? esc(a.family_name) : '<span class="muted">ללא שם משפחה</span>'}</b>
+          <small>${cs.length ? cs.length + ' אנשי קשר' + (a.is_rented ? ' · מושכרת' : '') : 'אין אנשי קשר'}</small></div>
+        ${p ? `<span class="chip-st st-partial">📥 ${p}</span>` : ''}
+        <span class="chev">‹</span>
+      </div>`;
+    }).join('')}
   </div>`;
 }
 
@@ -650,7 +739,7 @@ function openSwitcher() {
     <button class="brow add" onclick="startNewBuilding()"><span class="em">＋</span><span class="bt"><b>בניין חדש</b></span></button>
   </div></div>`;
 }
-function pickBuilding(id) { page = { name: 'building' }; selMode = false; sel = new Set(); currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
+function pickBuilding(id) { page = { name: 'building' }; pageStack = []; selMode = false; sel = new Set(); currentId = id; store('set', 'vaad.building', id); closeModal(); render(); }
 
 // ===================== עריכת דירה =====================
 function openApt(id) {
@@ -660,8 +749,6 @@ function openApt(id) {
   <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>${a.id ? 'דירה ' + esc(a.number) : 'דירה חדשה'}</h2>
-    <label>שם משפחה</label><input id="f_family" value="${esc(a.family_name)}" autocomplete="off">
-    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on')"><span>🔑 הדירה מושכרת</span><span class="sw ${a.is_rented ? 'on' : ''}" id="f_rented"></span></div>
     <div class="row">
       <div><label>מספר דירה</label><input id="f_number" value="${esc(a.number)}" inputmode="numeric"></div>
       <div><label>קומה (0 = קרקע)</label><input id="f_floor" type="number" value="${esc(a.floor)}" inputmode="numeric"></div>
@@ -678,7 +765,6 @@ function openApt(id) {
     <label>הערות</label><textarea id="f_notes">${esc(a.notes)}</textarea>
     ${a.id ? `<button class="link-danger" onclick="delApt('${esc(a.id)}')">מחיקת הדירה</button>` : ''}
     <div class="stack">
-      ${a.id ? `<button class="btn2" onclick="shareFromSheet('${esc(a.id)}')">💬 שלח לדייר בקשה לעדכון פרטים</button>` : ''}
       <button class="btn2" onclick="cancelModal()">ביטול</button>
       <button class="btn" onclick="saveApt('${esc(a.id)}')">שמירה</button>
     </div>
@@ -687,14 +773,13 @@ function openApt(id) {
 
 function saveApt(id) {
   const prev = state.apartments.find(x => x.id === id) || {};
-  const rented = $('f_rented').classList.contains('on');
-  const apt = {
-    invite_token: prev.invite_token, family_name: $('f_family').value.trim(), is_rented: rented,
+  const apt = Object.assign({}, prev, {
+    invite_token: prev.invite_token, family_name: prev.family_name || '', is_rented: !!prev.is_rented,
     payer: prev.payer || 'owner',
     id: id, building_id: currentId, number: $('f_number').value.trim(), floor: $('f_floor').value,
     direction: $('f_direction').value, type: $('f_type').value, rooms: $('f_rooms').value,
     parking: $('f_parking').value.trim(), storage: $('f_storage').value.trim(), notes: $('f_notes').value.trim()
-  };
+  });
   if (!apt.number) return toast('חסר מספר דירה');
   if (apt.floor === '' || isNaN(Number(apt.floor))) return toast('חסרה קומה');
   apt.floor = Number(apt.floor);
@@ -705,92 +790,144 @@ function saveApt(id) {
 function delApt(id) {
   const a = state.apartments.find(x => x.id === id);
   if (!confirm('למחוק את דירה ' + a.number + '?')) return;
-  api('deleteApartment', id).then(d => { state = d; page = { name: 'building' }; closeModal(); render(); toast('נמחק'); }).catch(fail);
+  api('deleteApartment', id).then(d => { state = d; page = { name: 'building' }; pageStack = []; closeModal(); render(); toast('נמחק'); }).catch(fail);
 }
 
-// ===================== עמוד דירה =====================
+// ===================== ניווט בין עמודים =====================
 const ROLES = { owner: 'בעלים', tenant: 'שוכר/ת', family: 'בן/בת משפחה' };
 const waNum = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '972' + d.slice(1); return d; };
 const telHref = p => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
 const inviteUrl = tok => location.origin + location.pathname + '?invite=' + encodeURIComponent(tok);
 
-function goApt(id) { closeModal(); page = { name: 'apt', id }; navEnter(); render(); window.scrollTo(0, 0); }
-function goBuilding() { closeModal(); page = { name: 'building' }; navLeave(); render(); }
+let pageStack = [];
+function goPage(p) { closeModal(); pageStack.push(page); page = p; navEnter(); render(); window.scrollTo(0, 0); }
+function goApt(id) { goPage({ name: 'apt', id }); }
+function goAptSet(id) { goPage({ name: 'aptset', id }); }
+function goRes(id) { goPage({ name: 'res', id }); }
+function goBack() { closeModal(); page = pageStack.pop() || { name: 'building' }; navLeave(); render(); }
+function goBuilding() { goBack(); }
 function shareFromSheet(aid) {
   if (isDirty() && !confirm('יש שינויים שלא נשמרו. להמשיך בלי לשמור? השינויים יימחקו.')) return;
   shareApt(aid);
 }
-
-function renderAptPage() {
+function pageApt() {
   const a = state.apartments.find(x => x.id === page.id);
-  if (!a) { page = { name: 'building' }; return renderBuilding(); }
+  if (!a) { page = { name: 'building' }; pageStack = []; return null; }
   const b = state.buildings.find(x => x.id === a.building_id);
   currentId = b.id; setTheme(b.color);
-  $('hdr').style.display = '';
-  $('hdr').innerHTML = `
-    <button class="back" onclick="goBuilding()">→</button>
-    <div class="hdr-title"><b>דירה ${esc(a.number)}${a.family_name ? ' · ' + esc(a.family_name) : ''}</b><small>${b.emoji} ${esc(b.name)} · ${floorName(a.floor)}</small></div>
-    <span style="width:40px"></span>`;
-  const all = contactsOf(a.id);
-  const active = all.filter(c => c.active).sort((x, y) => (y.is_primary - x.is_primary));
-  const past = all.filter(c => !c.active);
-  const pend = pendingOf(a.id);
-  const demo = IS_DEMO ? '<div class="demo">מצב תצוגה, הנתונים לא נשמרים</div>' : '';
-  const detail = (k, v, missing) => `<div class="drow"><span>${k}</span><b class="${!v && missing ? 'missing' : ''}">${v ? esc(v) : (missing ? 'חסר' : '—')}</b></div>`;
-  $('app').innerHTML = `${demo}
-    ${pend.length ? `<button class="pending-banner" onclick="openInbox('${esc(a.id)}')">📥 הדייר שלח פרטים. לחץ לבדיקה ואישור<span>${pend.length}</span></button>` : ''}
-    <div class="apt-hero">
+  return { a, b };
+}
+const detailRow = (k, v, missing) => `<div class="drow"><span>${k}</span><b class="${!v && missing ? 'missing' : ''}">${v ? esc(v) : (missing ? 'חסר' : '—')}</b></div>`;
+function detailsRows(a) {
+  return `${detailRow('קומה', floorName(a.floor))}${detailRow('כיוון', a.direction)}${detailRow('חדרים', a.rooms !== '' ? String(a.rooms) : '')}
+    ${detailRow('סוג', a.type)}${detailRow('חניה', a.parking, true)}${detailRow('מחסן', a.storage, true)}
+    ${a.notes ? `<p class="notes">${esc(a.notes)}</p>` : ''}`;
+}
+function heroCard(a) {
+  return `<div class="apt-hero">
       <div class="apt-num">${esc(a.number)}</div>
       <div class="apt-hero-txt">
         <b>${a.family_name ? 'משפחת ' + esc(a.family_name) : 'עוד אין שם משפחה'}</b>
-        <div class="pills">
-          <span class="pill">${a.is_rented ? '🔑 מושכרת' : '🏠 גרים בעלים'}</span>
-        </div>
+        <div class="pills"><span class="pill">${a.is_rented ? '🔑 מושכרת' : '🏠 גרים בעלים'}</span>${a.dues_exempt ? '<span class="pill">🕊️ פטורה</span>' : ''}</div>
       </div>
-    </div>
+    </div>`;
+}
 
+// ---------- סטטוס דירה (קריאה בלבד, עיפרון קופץ להגדרות) ----------
+function renderAptPage() {
+  const r = pageApt(); if (!r) return render();
+  const { a, b } = r;
+  renderSubHeader(`דירה ${esc(a.number)}${a.family_name ? ' · ' + esc(a.family_name) : ''}`, `${b.emoji} ${esc(b.name)} · ${floorName(a.floor)}`);
+  const active = contactsOf(a.id).filter(c => c.active).sort((x, y) => (y.is_primary - x.is_primary));
+  const pend = pendingOf(a.id).length;
+  $('app').innerHTML = `${demoBar()}
+    ${pend ? `<button class="pending-banner" onclick="goRes('${esc(a.id)}')">📥 הדייר שלח פרטים שממתינים לאישור<span>${pend}</span></button>` : ''}
+    ${heroCard(a)}
+    <div class="card">
+      <div class="head-row"><h2>אנשי קשר</h2><button class="edit-ic" onclick="goRes('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
+      ${active.length ? active.map(c => contactRow(c, false)).join('') : '<p class="muted">עוד אין אנשי קשר בדירה.</p>'}
+    </div>
+    ${duesCard(a, b)}
+    <div class="card">
+      <div class="head-row"><h2>פרטי הדירה</h2><button class="edit-ic" onclick="goAptSet('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
+      ${detailsRows(a)}
+    </div>`;
+}
+
+// ---------- הגדרות דירה ----------
+function renderAptSettings() {
+  const r = pageApt(); if (!r) return render();
+  const { a, b } = r;
+  renderSubHeader(`הגדרות · דירה ${esc(a.number)}`, `${b.emoji} ${esc(b.name)} · ${floorName(a.floor)}`);
+  $('app').innerHTML = `${demoBar()}
+    <div class="card">
+      <div class="head-row"><h2>🏠 פרטי הדירה</h2><button class="edit-ic" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
+      ${detailRow('מספר דירה', a.number)}
+      ${detailsRows(a)}
+    </div>
+    ${duesSettingsCard(a, b)}`;
+}
+
+// ---------- הגדרות דיירים לדירה ----------
+function renderResidentPage() {
+  const r = pageApt(); if (!r) return render();
+  const { a, b } = r;
+  renderSubHeader(`דיירים · דירה ${esc(a.number)}`, `${b.emoji} ${esc(b.name)}`);
+  const all = contactsOf(a.id);
+  const active = all.filter(c => c.active).sort((x, y) => (y.is_primary - x.is_primary));
+  const past = all.filter(c => !c.active);
+  const pend = pendingOf(a.id).length;
+  $('app').innerHTML = `${demoBar()}
+    ${pend ? `<button class="pending-banner" onclick="openInbox('${esc(a.id)}')">📥 הדייר שלח פרטים. לחץ לבדיקה ואישור<span>${pend}</span></button>` : ''}
+    <div class="card">
+      <div class="head-row"><h2>🏠 משק בית</h2><button class="edit-ic" onclick="openHousehold('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
+      ${detailRow('מספר דירה', a.number)}
+      ${detailRow('שם משפחה', a.family_name, true)}
+      ${detailRow('הדירה', a.is_rented ? 'מושכרת' : 'גרים בעלים')}
+    </div>
     <div class="card">
       <div class="head-row"><h2>אנשי קשר</h2><button class="edit-ic" onclick="manageContacts('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
-      ${active.length ? active.map(contactRow).join('') : `
-        <div class="empty-box">
-          <div class="empty-em">👥</div>
-          <p>עוד אין אנשי קשר בדירה</p>
-          <button class="btn" onclick="shareApt('${esc(a.id)}')">💬 שלח לדייר למילוי</button>
-        </div>`}
+      ${active.length ? active.map(c => contactRow(c, true)).join('') : '<p class="muted">עוד אין אנשי קשר בדירה.</p>'}
     </div>
-
-    ${duesCard(a, b)}
-
-
-    <div class="card">
-      <div class="head-row"><h2>פרטי הדירה</h2><button class="edit-ic" onclick="openApt('${esc(a.id)}')" aria-label="עריכה">✏️</button></div>
-      ${detail('קומה', floorName(a.floor))}
-      ${detail('כיוון', a.direction)}
-      ${detail('חדרים', a.rooms !== '' ? String(a.rooms) : '')}
-      ${detail('סוג', a.type)}
-      ${detail('חניה', a.parking, true)}
-      ${detail('מחסן', a.storage, true)}
-      ${a.notes ? `<p class="notes">${esc(a.notes)}</p>` : ''}
-    </div>
-
     ${past.length ? `
     <details class="card history">
       <summary><h2>היסטוריה</h2><span class="muted">${past.length} דיירים קודמים</span></summary>
       ${past.map(c => `<div class="hrow"><div><b>${esc(c.name)}</b> <span class="role">${ROLES[c.role] || ''}</span><small>${esc(c.phone)}${c.left_at ? ' · עזב/ה ב-' + new Date(c.left_at).toLocaleDateString('he-IL') : ''}</small></div>
         <button class="link-danger small" onclick="delContact('${esc(c.id)}')">מחיקה</button></div>`).join('')}
     </details>` : ''}
-
-    ${active.length ? `<button class="share-row" onclick="shareApt('${esc(a.id)}')"><span>💬</span><div><b>שלח לדייר בקשה לעדכון פרטים</b><small>הדייר ממלא, ואתה מאשר</small></div><span class="chev">‹</span></button>` : ''}`;
+    <button class="share-row" onclick="shareApt('${esc(a.id)}')"><span>💬</span><div><b>שלח לדייר בקשה לעדכון פרטים</b><small>הדייר ממלא, ואתה מאשר</small></div><span class="chev">‹</span></button>`;
 }
 
-function contactRow(c) {
+function openHousehold(aid) {
+  const a = state.apartments.find(x => x.id === aid);
+  $('modal').innerHTML = `
+  <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
+    <div class="grip"></div>
+    <h2>משק בית · דירה ${esc(a.number)}</h2>
+    <label>שם משפחה</label><input id="h_family" value="${esc(a.family_name)}" autocomplete="off">
+    <div class="toggle" onclick="this.querySelector('.sw').classList.toggle('on')"><span>🔑 הדירה מושכרת</span><span class="sw ${a.is_rented ? 'on' : ''}" id="h_rented"></span></div>
+    <div class="stack">
+      <button class="btn2" onclick="shareFromSheet('${esc(a.id)}')">💬 שלח לדייר בקשה לעדכון פרטים</button>
+      <button class="btn2" onclick="cancelModal()">ביטול</button>
+      <button class="btn" onclick="saveHousehold('${esc(a.id)}')">שמירה</button>
+    </div>
+  </div></div>`;
+}
+function saveHousehold(aid) {
+  const a = state.apartments.find(x => x.id === aid);
+  api('saveApartment', Object.assign({}, a, { family_name: $('h_family').value.trim(), is_rented: $('h_rented').classList.contains('on') }))
+    .then(d => { state = d; closeModal(); render(); toast('נשמר ✓'); }).catch(fail);
+}
+
+function contactRow(c, editable) {
   const initial = (c.name || '?').trim().charAt(0);
+  const click = editable ? `onclick="openContact('${esc(c.id)}')"` : '';
   return `<div class="crow">
-    <button class="avatar" onclick="openContact('${esc(c.id)}')">${esc(initial)}</button>
-    <button class="cinfo" onclick="openContact('${esc(c.id)}')">
+    <span class="avatar" ${click}>${esc(initial)}</span>
+    <div class="cinfo" ${click}>
       <b>${esc(c.name)} ${c.is_primary ? '<span class="star">⭐</span>' : ''}</b>
       <small><span class="role">${ROLES[c.role] || ''}</span> ${esc(c.phone)}</small>
-    </button>
+    </div>
     ${c.phone ? `<a class="cbtn" href="${telHref(c.phone)}" aria-label="חיוג">📞</a>
     <a class="cbtn wa" href="https://wa.me/${waNum(c.phone)}" target="_blank" rel="noopener" aria-label="וואטסאפ">💬</a>` : ''}
   </div>`;

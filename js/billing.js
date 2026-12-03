@@ -170,12 +170,12 @@ function collectionView(b) {
 // ---------- כרטיס דמי ועד בעמוד הדירה ----------
 function duesCard(a, b) {
   if (a.dues_exempt) {
-    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
+    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="goAptSet('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
       <div class="exempt-box">🕊️ הדירה פטורה מדמי ועד${a.exempt_reason ? `<small>${esc(a.exempt_reason)}</small>` : ''}</div></div>`;
   }
   const l = ledger(a, b);
   if (l.status === 'norate') {
-    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
+    return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${canPay() ? `<button class="edit-ic" onclick="goAptSet('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
       <p class="muted">עוד לא הוגדר תעריף לדירה.</p></div>`;
   }
   const from = l.months.findIndex(m => m.k === addMonths(l.cur, -5));
@@ -187,7 +187,7 @@ function duesCard(a, b) {
   const reps = reportsOf(a.id).length;
   return `${reps ? `<button class="pending-banner" onclick="openReports('${esc(a.id)}')">💸 הדייר דיווח "שילמתי". לחץ לבדיקה<span>${reps}</span></button>` : ''}
   <div class="card">
-    <div class="head-row"><h2>💰 דמי ועד <span class="rate-tag">${nis(l.monthly)} לחודש</span></h2>${canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
+    <div class="head-row"><h2>💰 דמי ועד <span class="rate-tag">${nis(l.monthly)} לחודש</span></h2>${canPay() ? `<button class="edit-ic" onclick="goAptSet('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : ''}</div>
     <div class="bal-row">${big}
       <div class="bal-side"><span>שולם עד</span><b>${l.paidThrough ? monthLong(l.paidThrough) : '—'}</b></div></div>
     ${planBox(a, l)}
@@ -208,6 +208,19 @@ function payRow(p) {
       ${p.notes ? `<small>📝 ${esc(p.notes)}</small>` : ''}
       ${p.voided_at ? `<small class="red">בוטל ${fmtDate(p.voided_at)}${p.void_reason ? ': ' + esc(p.void_reason) : ''}</small>` : ''}
     </div></div>`;
+}
+
+// ---------- כרטיס דמי ועד בהגדרות הדירה ----------
+function duesSettingsCard(a, b) {
+  const pen = canPay() ? `<button class="edit-ic" onclick="openSetRate('${esc(a.id)}')" aria-label="עריכה">✏️</button>` : '';
+  if (a.dues_exempt) return `<div class="card"><div class="head-row"><h2>💰 דמי ועד</h2>${pen}</div>
+      <div class="exempt-box">🕊️ הדירה פטורה מדמי ועד${a.exempt_reason ? `<small>${esc(a.exempt_reason)}</small>` : ''}</div></div>`;
+  const l = ledger(a, b);
+  return `<div class="card">
+    <div class="head-row"><h2>💰 דמי ועד ${hasRate(a.id) ? `<span class="rate-tag">${nis(l.monthly)} לחודש</span>` : ''}</h2>${pen}</div>
+    ${hasRate(a.id) ? '' : '<p class="muted">עוד לא הוגדר תעריף לדירה.</p>'}
+    ${planBox(a, l)}
+  </div>`;
 }
 
 // ---------- הסדר התשלום של הדירה (תצוגה ברורה לגזבר) ----------
@@ -450,6 +463,11 @@ function computeAlerts(b) {
       out.push({ sev: 0, apt: a.id, icon: '📅', text: `${who} משלמת ${FREQ[l.freq].l}. התשלום הבא צפוי ב-${fmtDate(addMonths(l.cur, 1) + '-01')}.` });
     }
   });
+  const subs = pendingInBuilding(b.id);
+  subs.forEach(s => {
+    const a = state.apartments.find(x => x.id === s.apartment_id);
+    out.push({ sev: 1, apt: a.id, go: 'res', icon: '📥', text: `דירה ${a.number} שלחה פרטים שממתינים לאישור.` });
+  });
   return out.sort((x, y) => y.sev - x.sev);
 }
 function bellButton(b) {
@@ -463,7 +481,7 @@ function openAlerts() {
   <div class="sheet-bg" onclick="if(event.target===this)cancelModal()"><div class="sheet">
     <div class="grip"></div>
     <h2>🔔 התראות</h2>
-    ${list.length ? list.map(x => `<button class="alert-row sev${x.sev}" onclick="goApt('${esc(x.apt)}')"><span>${x.icon}</span><div>${esc(x.text)}</div><span class="chev">‹</span></button>`).join('')
+    ${list.length ? list.map(x => `<button class="alert-row sev${x.sev}" onclick="${x.go === 'res' ? 'goRes' : 'goApt'}('${esc(x.apt)}')"><span>${x.icon}</span><div>${esc(x.text)}</div><span class="chev">‹</span></button>`).join('')
       : '<div class="empty-box"><div class="empty-em">🎉</div><p>אין התראות. הכול מעודכן.</p></div>'}
   </div></div>`;
 }
